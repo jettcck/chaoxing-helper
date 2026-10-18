@@ -8,6 +8,7 @@ let fetchLog = [];
 let fetchImpl = null;
 let frameResponders = {};   // frameId -> (msg) => resp | null
 let broadcastLog = [];
+let frameSendLog = [];
 
 global.chrome = {
   runtime: {
@@ -18,6 +19,8 @@ global.chrome = {
     sendMessage(tabId, msg, opts, cb) {
       if (typeof opts === 'function') { cb = opts; opts = {}; }
       if (opts && opts.frameId != null) {
+        // 定向发送（GOTO_NEXT 转发 / collectFromFrames 采集）都记下来，便于断言"排除了自己"
+        frameSendLog.push({ tabId: tabId, frameId: opts.frameId, msg: msg });
         const fn = frameResponders[opts.frameId];
         const resp = fn ? fn(msg) : null;
         setTimeout(function () { if (cb) cb(resp || undefined); }, 0);
@@ -154,13 +157,22 @@ function check(name, cond, extra) {
   r = await respond({ type: 'DUMP_TAB', tabId: 1 });
   check('无题目时不崩溃', r.ok === true, r);
 
-  /* 11. GOTO_NEXT：子 frame 提交后由后台广播 NEXT_CHAPTER */
+  /* 11. GOTO_NEXT：子 frame 提交后，后台转发 NEXT_CHAPTER 给"其它" frame（排除请求方） */
   broadcastLog = [];
-  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 7 } });
+  frameSendLog = [];
+  frameResponders = { 0: () => null, 3: () => null, 7: () => null };
+
+  // 请求方 frameId=3 → 只应转发给 0 和 7
+  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 7 }, frameId: 3 });
   check('GOTO_NEXT 返回成功', r.ok === true, r);
-  check('GOTO_NEXT 广播到该 tab', broadcastLog.length === 1 && broadcastLog[0].tabId === 7, broadcastLog);
-  check('GOTO_NEXT 消息为 NEXT_CHAPTER',
-    broadcastLog[0] && broadcastLog[0].msg.type === 'ACTION' && broadcastLog[0].msg.action === 'NEXT_CHAPTER', broadcastLog);
+  await new Promise((res) => setTimeout(res, 20));   // forwardNextToOthers 走 getAllFrames 异步回调
+
+  const fwd = frameSendLog.filter((x) => x.msg.type === 'ACTION' && x.msg.action === 'NEXT_CHAPTER');
+  check('GOTO_NEXT 转发给其它 frame', fwd.length === 2, fwd.map((x) => x.frameId));
+  check('GOTO_NEXT 排除了请求方自己（frameId=3）', fwd.every((x) => x.frameId !== 3), fwd.map((x) => x.frameId));
+  check('GOTO_NEXT 覆盖 frameId 0 与 7', [0, 7].every((id) => fwd.some((x) => x.frameId === id)), fwd.map((x) => x.frameId));
+  check('GOTO_NEXT 不再整 tab 广播（避免重复点击）', broadcastLog.length === 0, broadcastLog.length);
+
   r = await respond({ type: 'GOTO_NEXT' }, {});
   check('无 tabId 时返回失败', r.ok === false, r);
 

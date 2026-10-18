@@ -7,20 +7,14 @@
   var CACHE_KEY = 'cx_answer_cache';
   var MAX_AI_PER_QUESTION = 3;
 
-  var DEFAULTS = {
-    autoPlay: true,
-    mute: true,
-    speed: 1,
-    autoNext: true,
-    autoAnswer: true,
-    useAI: true,
-    useBank: false,
-    retry: 2,
-    skipDialog: true,
-    fillInputs: true,
-    autoSubmitPage: true,
-    submitGap: 3   // 点"提交"后至少等 N 秒再点"下一节"，避免平台还没记上"已完成"就翻页
+  // 默认值统一来自 shared.js（manifest 里先于本脚本注入），避免两份 DEFAULTS 漂移
+  var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
+  var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
+    autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
+    useAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
+    autoSubmitPage: true, submitGap: 3
   };
+  var migrateSettings = SHARED ? SHARED.migrate : function (s) { return Object.assign({}, DEFAULTS, s || {}); };
 
   var settings = Object.assign({}, DEFAULTS);
   var bank = [];
@@ -273,6 +267,8 @@
     var vs = videos();
     for (var i = 0; i < vs.length; i++) {
       var v = vs[i];
+      // 刷课要的是"播完就下一节"，视频若带 loop 会永远播不到结尾，ended 事件永不触发
+      if (v.loop) { try { v.loop = false; } catch (e) { /* ignore */ } }
       if (Math.abs(v.playbackRate - settings.speed) > 0.001) {
         try { v.playbackRate = settings.speed; } catch (e) { /* 播放器就绪前可能失败 */ }
       }
@@ -281,14 +277,37 @@
     if (vs.length) state.speed = vs[0].playbackRate;
   }
 
+  var endedHandledAt = 0;
+
   function bindVideo(v) {
     if (seenVideos.has(v)) return;
     seenVideos.add(v);
     v.addEventListener('ended', function () {
-      if (settings.autoNext) setTimeout(clickNextChapter, 1200);
+      if (!settings.autoNext) return;
+      // 本页有题/刚提交完时，翻页必须走冷却+确认链路，不能直接点（否则平台还没记上"已完成"就跳走）
+      var hasQuiz = findQuestionGroups().length > 0;
+      if (hasQuiz || submitClickedAt) {
+        state.lastAction = '视频已播完，等待本页题目/提交状态确认后再下一节';
+        setTimeout(function () { ensureAdvance(); }, 1200);
+        return;
+      }
+      setTimeout(function () { clickNextChapter(); }, 1200);
     });
     v.addEventListener('ratechange', function () { state.speed = v.playbackRate; });
     v.addEventListener('play', function () { state.hasVideo = true; });
+  }
+
+  /** ended 兜底：部分播放器（自定义控件/切片流）不派发 ended，靠"进度到尾"补一次 */
+  function checkVideoEnded(vs) {
+    if (!settings.autoNext || !vs.length) return;
+    var v = vs[0];
+    var dur = v.duration;
+    if (!isFinite(dur) || dur <= 0) return;
+    if (v.currentTime < dur - 1.5) return;
+    if (Date.now() - endedHandledAt < 15000) return;
+    endedHandledAt = Date.now();
+    if (findQuestionGroups().length > 0 || submitClickedAt) { ensureAdvance(); return; }
+    clickNextChapter();
   }
 
   function tick() {
@@ -308,6 +327,7 @@
     skipDialogs();
     if (settings.autoAnswer && needsWork()) answerQuiz(false);
     else if (settings.autoSubmitPage) autoSubmitTick();
+    checkVideoEnded(vs);
     ensureAdvance();
     reportState();
   }
@@ -370,6 +390,28 @@
       }
     } catch (e) { /* ignore */ }
     return docs;
+  }
+
+  /** 本轮 iframe 点击锁：跨帧点击后，短时间内不再跨帧点击，避免"顶层点一次 + 子帧点一次"连跳两节。
+      仅在这种特殊点击后抬升到 12s；普通本帧点击仍用 4s。 */
+  var crossFrameLockUntil = 0;
+
+  /** 当前是否允许点击"下一节/下一章"入口（含跨帧） */
+  function advanceAllowed(minGapMs) {
+    var gap = minGapMs == null ? 4000 : minGapMs;
+    if (Date.now() < crossFrameLockUntil) return false;
+    return Date.now() - lastAdvanceAt >= gap;
+  }
+
+  /** 记一次"下一节"点击。crossFrame=true 表示这次点到的是子 iframe 里的按钮 */
+  function markAdvance(crossFrame) {
+    lastAdvanceAt = Date.now();
+    if (crossFrame) crossFrameLockUntil = Date.now() + 12000;
+    return true;
+  }
+
+  function isInTopDoc(el) {
+    try { return el && el.ownerDocument === document; } catch (e) { return false; }
   }
 
   /** 按文本找可点击元素：优先"完全等于"，其次"包含"；都取最内层，避免点到同名包裹层。
@@ -453,12 +495,28 @@
     return null;
   }
 
-  function clickNextChapter() {
+  function clickNextChapter(byUser) {
+    if (!byUser && !settings.autoNext) return false;
+    // 自动链路要过点击锁，避免"提交后翻页"与"视频结束翻页"同时触发连跳两节；用户手动点不拦
+    if (!byUser && !advanceAllowed(2500)) {
+      state.lastAction = '刚翻过一页，稍后再试下一节（防连跳）';
+      return false;
+    }
     var btn = findNextButton() ||
       findClickableByText(['继续学习', '继续课程', '进入下一章', '去学习', '继续观看', '继续答题'], 8);
-    if (btn) { btn.click(); state.lastAction = '点击下一节按钮：' + textOf(btn); return true; }
+    if (btn) {
+      btn.click();
+      markAdvance(!isInTopDoc(btn));
+      state.lastAction = '点击下一节按钮：' + textOf(btn);
+      return true;
+    }
     var link = findNextChapterLink();
-    if (link) { link.click(); state.lastAction = '点击目录下一节'; return true; }
+    if (link) {
+      link.click();
+      markAdvance(false);
+      state.lastAction = '点击目录下一节';
+      return true;
+    }
     state.lastAction = '未找到下一节入口';
     return false;
   }
@@ -556,8 +614,18 @@
         if (!settings.autoNext) continue;
         // 本页仍有题未答完时先不跳过，交给答题流程
         if (settings.autoAnswer && needsWork()) continue;
+        // 刚提交、平台还没记上"已完成"时不要跳，否则这一节会被判未完成
+        if (submitClickedAt && !submitSettled()) continue;
+        // 刚翻过页就别再点：弹窗里的「下一节」和底部「下一节」是同一个动作，连点会跳两节
+        if (!advanceAllowed(2500)) continue;
         btn = pickDialogButton(d.btns, 'incomplete');
-        if (btn) { btn.click(); lastDialogActionAt = Date.now(); state.lastAction = '弹窗：任务点未完成 → ' + textOf(btn); return true; }
+        if (btn) {
+          btn.click();
+          markAdvance(!isInTopDoc(btn));
+          lastDialogActionAt = Date.now();
+          state.lastAction = '弹窗：任务点未完成 → ' + textOf(btn);
+          return true;
+        }
       } else if (kind === 'submit') {
         if (!settings.skipDialog) continue;
         btn = pickDialogButton(d.btns, 'submit');
@@ -592,6 +660,7 @@
       lastAdvanceAt = 0;
       lastDialogActionAt = 0;
       lastAskAt = 0;
+      crossFrameLockUntil = 0;   // 新章节允许立刻操作，不被上一章的跨帧锁拖住
       if (nextWatchTimer) { clearInterval(nextWatchTimer); nextWatchTimer = null; }
       state.lastAction = '检测到章节切换，状态已重置';
     }
@@ -970,6 +1039,11 @@
     });
   }
 
+  /** 是否有任何可用的答案来源（AI / 题库 / 缓存）。都为关时不应进入重试循环 */
+  function hasAnswerSource() {
+    return !!(settings.useAI || settings.useBank);
+  }
+
   function getAnswer(stem, options, st) {
     var texts = options.map(function (o) { return o.text; });
     var cached = lookupCache(stem);
@@ -1009,6 +1083,7 @@
     return chain.then(function (aiResult) {
       if (aiResult) return aiResult;
       if (settings.useBank) {
+        ensureBankLoaded();
         var hit = lookupBank(stem, bank);
         if (hit) return { answer: hit.answer, from: 'bank' };
       }
@@ -1074,9 +1149,19 @@
 
     return getAnswer(stem, options, st).then(function (entry) {
       if (!entry) {
+        // 没有任何答案来源时不要进重试：aiCalls 不会增长，phase 会永远停在 retry，每 2s 白跑一次
+        if (!hasAnswerSource()) {
+          st.phase = 'done';
+          state.lastAction = '未启用任何答案来源（AI 与题库都关闭），已跳过答题';
+          return false;
+        }
         st.phase = (st.aiCalls >= MAX_AI_PER_QUESTION) ? 'done' : 'retry';
+        // 独立计数：不能复用 st.tries（那是"答错重试"的计数，会互相污染）
+        st.noAnswerCount = (st.noAnswerCount || 0) + 1;
+        // 兜底：AI 侧失败（后台无响应 / Key 未配）不会让 aiCalls 增长，靠总尝试次数封顶，避免无界重试
+        if (st.noAnswerCount >= MAX_AI_PER_QUESTION + 2) st.phase = 'done';
         state.lastAction = '未取得答案：' + stem.slice(0, 20) +
-          (st.aiCalls >= MAX_AI_PER_QUESTION ? '（AI 调用已达上限，停止重试）' : '');
+          (st.phase === 'done' ? '（已达重试上限，停止重试）' : '');
         return false;
       }
 
@@ -1216,14 +1301,14 @@
     }
     btn.click();
     submitClickedAt = Date.now();
-    lastPageSubmitAt = submitClickedAt;
     pageSubmitDone = false;   // 提交"是否被平台接受"需等结果页/超时确认，不能一点就算完成
     state.lastAction = '已点击整页提交，等待 ' + (submitGapMs() / 1000) + 's 让平台记录后再下一节';
     scheduleNextAfterSubmit();
     return true;
   }
 
-  /** 本帧找不到下一节时，请其它帧（目录树通常在主 frame）代劳 */
+  /** 本帧找不到下一节时，请其它帧（目录树通常在主 frame）代劳。
+      后台会带上 sender.frameId，广播时排除请求方自己，避免"自己请求 + 自己又点一次"。 */
   function askOtherFramesForNext() {
     try {
       chrome.runtime.sendMessage({ type: 'GOTO_NEXT' }, function () { void chrome.runtime.lastError; });
@@ -1301,9 +1386,9 @@
     if (!submittedConfirmed()) return false;
     var btn = findNextButton();
     if (btn) {
-      if (Date.now() - lastAdvanceAt < 4000) return false;
-      lastAdvanceAt = Date.now();
+      if (!advanceAllowed(4000)) return false;
       btn.click();
+      markAdvance(!isInTopDoc(btn));
       state.lastAction = '结果页自动进入下一节：' + textOf(btn);
       return true;
     }
@@ -1431,7 +1516,12 @@
   function loadSettings() {
     try {
       chrome.storage.local.get(SETTINGS_KEY, function (data) {
-        settings = Object.assign({}, DEFAULTS, (data && data[SETTINGS_KEY]) || {});
+        var stored = (data && data[SETTINGS_KEY]) || null;
+        settings = migrateSettings(stored);
+        // 发生迁移时回写一次，避免每次加载都重新迁移（也让 popup 显示一致）
+        if (stored && JSON.stringify(stored) !== JSON.stringify(settings)) {
+          try { chrome.storage.local.set({ [SETTINGS_KEY]: settings }); } catch (e2) { /* ignore */ }
+        }
         applySpeed();
       });
     } catch (e) { /* 非扩展环境 */ }
@@ -1448,6 +1538,11 @@
     } catch (e) { bank = []; }
   }
 
+  /** 题库按需加载：默认 useBank=false，启动时不必给每个 frame 都拉一次文件 */
+  function ensureBankLoaded() {
+    if (settings.useBank && !bankTried) loadBank();
+  }
+
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || !msg.type) return;
     if (msg.type === 'SETTINGS_UPDATED') {
@@ -1457,6 +1552,7 @@
       return;
     }
     if (msg.type === 'GET_STATE') {
+      ensureBankLoaded();
       sendResponse({
         ok: true,
         state: {
@@ -1495,7 +1591,6 @@
   /* ================= 启动 ================= */
 
   loadSettings();
-  loadBank();
   loadCache();
   setInterval(tick, 2000);
   tick();
@@ -1550,11 +1645,16 @@
       settings: settings,
       __flags: function () { return { pageSubmitDone: pageSubmitDone, submitClickedAt: submitClickedAt }; },
       resultsDetected: resultsDetected,
-      __resetDialogThrottle: function () { lastDialogActionAt = 0; lastAdvanceAt = 0; lastAskAt = 0; },
+      __resetDialogThrottle: function () { lastDialogActionAt = 0; lastAdvanceAt = 0; lastAskAt = 0; crossFrameLockUntil = 0; },
+      __advanceLock: function () { return { lastAdvanceAt: lastAdvanceAt, crossFrameLockUntil: crossFrameLockUntil, allowed: advanceAllowed(0) }; },
+      __rootStateOf: function (root) { return rootStates.get(root) || null; },
+      needsWork: needsWork,
       __setSubmitted: function (v) { pageSubmitDone = !!v; if (!v) submitClickedAt = 0; return pageSubmitDone; },
       __simulateSubmit: function (agoMs) { submitClickedAt = Date.now() - (agoMs || 0); pageSubmitDone = false; return submitClickedAt; },
       __setSubmitGap: function (sec) { settings.submitGap = sec; return settings.submitGap; },
-      __setSettings: function (s) { settings = Object.assign({}, DEFAULTS, s || {}); return settings; }
+      // 测试用：原样合并，不走迁移（测试需要精确控制 submitGap 等值）
+      __setSettings: function (s) { settings = Object.assign({}, DEFAULTS, s || {}); return settings; },
+      __migrate: function (s) { return migrateSettings(s); }
     };
   }
 })();

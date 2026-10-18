@@ -4,20 +4,14 @@
   var SETTINGS_KEY = 'cx_settings';
   var LLM_KEY = 'cx_llm';
 
-  var DEFAULTS = {
-    autoPlay: true,
-    mute: true,
-    speed: 1,
-    autoNext: true,
-    autoAnswer: true,
-    useAI: true,
-    useBank: false,
-    retry: 2,
-    skipDialog: true,
-    fillInputs: true,
-    autoSubmitPage: true,
-    submitGap: 3
+  // 默认值与迁移统一来自 shared.js（popup.html 里先于本脚本加载）
+  var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
+  var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
+    autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
+    useAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
+    autoSubmitPage: true, submitGap: 3
   };
+  var migrateSettings = SHARED ? SHARED.migrate : function (s) { return Object.assign({}, DEFAULTS, s || {}); };
 
   var PRESETS = {
     zhipu: {
@@ -87,7 +81,8 @@
 
   function loadSettings() {
     chrome.storage.local.get(SETTINGS_KEY, function (data) {
-      var s = Object.assign({}, DEFAULTS, (data && data[SETTINGS_KEY]) || {});
+      var stored = (data && data[SETTINGS_KEY]) || null;
+      var s = migrateSettings(stored);
       $('autoPlay').checked = !!s.autoPlay;
       $('mute').checked = !!s.mute;
       $('autoNext').checked = !!s.autoNext;
@@ -131,6 +126,12 @@
     return active ? parseFloat(active.getAttribute('data-speed')) : 1;
   }
 
+  /** 安全取整数：空/非法时回落，不用 `|| 0`（否则合法值 0 会被误判） */
+  function intOf(raw, fallback) {
+    var n = parseInt(raw, 10);
+    return isNaN(n) ? fallback : n;
+  }
+
   function collectSettings() {
     return {
       autoPlay: $('autoPlay').checked,
@@ -143,8 +144,8 @@
       fillInputs: $('fillInputs').checked,
       skipDialog: $('skipDialog').checked,
       autoSubmitPage: $('autoSubmitPage').checked,
-      submitGap: parseInt($('submitGap').value, 10) || 0,
-      retry: parseInt($('retry').value, 10) || 0
+      submitGap: Math.max(0, intOf($('submitGap').value, DEFAULTS.submitGap)),
+      retry: Math.max(0, intOf($('retry').value, DEFAULTS.retry))
     };
   }
 

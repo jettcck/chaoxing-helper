@@ -83,6 +83,38 @@ function collectFromFrames(tabId, message, maxFrames) {
   });
 }
 
+/** 把"去下一节"转发给 tab 内除 excludeFrame 之外的所有 frame。
+    逐个 frameId 发送而非整 tab 广播，确保请求方不会收到自己的请求而重复点击。 */
+function forwardNextToOthers(tabId, excludeFrame) {
+  function send(ids) {
+    ids.forEach(function (fid) {
+      if (fid === excludeFrame) return;
+      try {
+        chrome.tabs.sendMessage(tabId, { type: 'ACTION', action: 'NEXT_CHAPTER' }, { frameId: fid }, function () {
+          void chrome.runtime.lastError;   // 该帧没有 content script 时报错，忽略
+        });
+      } catch (e) { /* ignore */ }
+    });
+  }
+
+  function fallback() {
+    var ids = [];
+    for (var i = 0; i < 8; i++) ids.push(i);
+    send(ids);
+  }
+
+  if (chrome.webNavigation && chrome.webNavigation.getAllFrames) {
+    try {
+      chrome.webNavigation.getAllFrames({ tabId: tabId }, function (frames) {
+        if (chrome.runtime.lastError || !frames || !frames.length) { fallback(); return; }
+        send(frames.map(function (f) { return f.frameId; }));
+      });
+    } catch (e) { fallback(); }
+  } else {
+    fallback();
+  }
+}
+
 function scoreOfState(st) {
   if (!st) return -1;
   return (st.questions || 0) * 100 + (st.hasVideo ? 10 : 0);
@@ -198,18 +230,14 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     return;
   }
 
-  /* 子 frame 提交完测验后，通知同 tab 的其它 frame 去点"下一节"（目录树多在主 frame） */
+  /* 子 frame 提交完测验后，通知同 tab 的其它 frame 去点"下一节"（目录树多在主 frame）。
+     必须排除请求方自己：否则本帧既发了请求、又收到广播，会连点两次导致跳两节。 */
   if (msg.type === 'GOTO_NEXT') {
     var gotoId = sender && sender.tab && sender.tab.id;
     if (gotoId == null) { sendResponse({ ok: false, error: '缺少 tabId' }); return; }
-    try {
-      chrome.tabs.sendMessage(gotoId, { type: 'ACTION', action: 'NEXT_CHAPTER' }, function () {
-        void chrome.runtime.lastError;
-      });
-      sendResponse({ ok: true });
-    } catch (e) {
-      sendResponse({ ok: false, error: String((e && e.message) || e) });
-    }
+    var fromFrame = sender && sender.frameId != null ? sender.frameId : -1;
+    forwardNextToOthers(gotoId, fromFrame);
+    sendResponse({ ok: true });
     return;
   }
 

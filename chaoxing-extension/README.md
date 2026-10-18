@@ -1,4 +1,4 @@
-# 学习通刷课助手 v1.6.0（Edge / Chrome 插件）
+# 学习通刷课助手 v1.7.0（Edge / Chrome 插件）
 
 课程视频一键倍速、自动播放、自动下一节、**接入免费大模型自动答题**（视频随堂测验 + 作业/章节测验）、**自动处理页面弹窗并连续刷完章节**。
 答题请求由扩展后台发起，接口地址与 Key 只保存在本机 `chrome.storage.local`。
@@ -19,6 +19,25 @@
        └─ 自动点「下一节」继续（不会点「去学习」把流程卡住）
   └─ 检测到 chapterId 变化 → 自动重置状态，进入下一章节，循环
 ```
+
+## 修复记录 · v1.7.0（全面自检：无界重试 / 连跳两节 / 默认值漂移）
+
+本轮是做一次完整自检，逐文件通读后修掉 8 处问题，其中 3 处是会实际影响刷课的问题：
+
+| # | 问题 | 后果 | 修复 |
+|---|------|------|------|
+| 1 | **无答案来源时无限重试** | 关了「AI 答题」又没开「题库」，`getAnswer` 恒返回 null 而 `aiCalls` 不增长，题目永远停在 `retry`，每 2 秒空跑一次直到页面关闭 | 无任何答案来源时直接判为终态 `done`；另加独立计数 `noAnswerCount` 封顶（AI 调用失败也不会无界重试） |
+| 2 | **视频 `ended` 绕过提交冷却** | 视频播完直接调 `clickNextChapter()`，若本页刚提交，平台还没记上「已完成」就跳走 → 整节未完成 | 有题/刚提交时改走 `ensureAdvance()`，统一等冷却 + 确认 |
+| 3 | **三处翻页入口可连点跳两节** | 结果页续进、底部「下一节」、弹窗「下一节」各自为政，`GOTO_NEXT` 还整 tab 广播（请求方自己也收到） | 引入统一点击锁 `advanceAllowed` / `markAdvance`；跨帧点击后锁 12 秒；`GOTO_NEXT` 改为逐帧转发并**排除请求方** |
+| 4 | **默认值两份各写** | `content.js` 与 `popup.js` 各有一份 `DEFAULTS`，改一边就漂移（v1.5.1 的 6→3 就踩过） | 新增 `shared.js` 作为唯一来源，两边统一 `migrate()` |
+| 5 | **旧存储值盖掉新默认** | 老用户 `storage` 里存着 `submitGap:6`，升级后仍是 6，弹窗里也改不回来 | `shared.js` 加迁移表 `6→3`，读到旧默认时自动跟进并回写 |
+| 6 | 视频带 `loop` 时 `ended` 永不触发 | 播完不翻页，卡在原处 | 强制 `v.loop = false`；另加"进度到尾"兜底检测 |
+| 7 | `autoNext` 关闭时自动链路仍翻页 | 用户关了自动下一节，`clickNextChapter` 依然会点 | 自动调用检查 `settings.autoNext`，**用户手动点仍可用** |
+| 8 | 启动时每个 frame 都拉题库 | 默认 `useBank=false`，纯属浪费 | 改为按需加载 `ensureBankLoaded()` |
+
+顺带清理：删除未使用的 `lastPageSubmitAt`、`docsToScan` 的 `deep` 死参数、`parseInt(...) || 0` 把合法值 0 误判的写法；设置迁移时丢弃未知键，避免旧字段一直囤在 storage。
+
+**测试**：新增 `test_shared.js`（19 项），`test_dom.js` 加 8 项、`test_background.js` 加 2 项，合计 **153 项断言全部通过**。
 
 ## 新增 · v1.6.0（弹窗内置「新手教程」，降低上手门槛）
 
@@ -217,20 +236,23 @@
 | 文件 | 作用 |
 | --- | --- |
 | `manifest.json` | MV3 清单：chaoxing 域名、模型接口域名、后台 worker |
+| `shared.js` | **默认设置唯一来源** + 旧存储值迁移（`content.js` / `popup.js` 共用） |
 | `background.js` | 模型调用代理（超时/429 退避/响应解析）+ 跨帧状态聚合与诊断收集 |
 | `content.js` | 视频控制 + 题目解析 + 答题状态机 + 缓存 + 诊断 |
 | `popup.html/css/js` | 倍速、一键操作、模型配置、诊断面板、状态 |
-| `question_bank.json` | 本地题库（默认关闭，可作模型失败兜底） |
+| `question_bank.json` | 本地题库（默认关闭，可作模型失败兜底；开启后才加载） |
 | `test_core.js` | 纯函数测试（41 项） |
-| `test_dom.js` | jsdom 页面级测试（57 项，模拟学习通作业页 DOM，含提交/翻页/弹窗/「下一节」识别/结果页续进/提交冷却间隔） |
-| `test_background.js` | 后台调用与跨帧聚合测试（26 项，stub fetch，含 GOTO_NEXT 广播） |
+| `test_shared.js` | 设置默认值与迁移测试（19 项，含"两边不得再各写一份 DEFAULTS"的防回归检查） |
+| `test_dom.js` | jsdom 页面级测试（65 项，模拟学习通作业页 DOM，含提交/翻页/弹窗/「下一节」识别/结果页续进/提交冷却/翻页锁/无答案来源不空转） |
+| `test_background.js` | 后台调用与跨帧聚合测试（28 项，stub fetch，含 GOTO_NEXT 排除请求方） |
 
 ## 七、测试
 
 ```bash
 node test_core.js          # 纯函数：归一化、前缀剥离、答案解析、映射
-node test_background.js    # 后台：429 重试、401 不重试、超时、结构兼容、跨帧取最优
-node test_dom.js           # 页面：识别/题干/选项/点击选中/提交/不空烧调用
+node test_shared.js        # 设置：默认值、旧存储迁移、默认来源唯一性
+node test_background.js    # 后台：429 重试、401 不重试、超时、结构兼容、跨帧取最优、跨帧转发
+node test_dom.js           # 页面：识别/题干/选项/点击选中/提交/翻页锁/不空烧调用
 ```
 
 `test_dom.js` 依赖 jsdom（已安装在两个测试用 node workspace 下）；若换机器报缺模块，先执行 `npm install jsdom`。

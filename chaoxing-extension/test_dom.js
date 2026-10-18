@@ -270,6 +270,7 @@ function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
   // 13.1 「任务点未完成」→ 点「下一节」，绝不点「去学习」
   mod.__setSettings(baseSet);
+  mod.__setSubmitted(false);   // 清掉第 12 节留下的"提交中"状态，否则会被"提交未确认不跳"拦住
   let goStudy = 0, goNext = 0;
   const dlg1 = document.createElement('div');
   dlg1.className = 'dialog';
@@ -388,6 +389,70 @@ function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
   resBox.remove();
   nav2.remove();
   check('移除结果页后不再判定', mod.resultsDetected() === false, mod.resultsDetected());
+
+  /* 16. 翻页点击锁：三处入口（结果页 / 底部按钮 / 弹窗）不能连点导致跳两节 */
+  let lockClicks = 0;
+  const lockBtn = document.createElement('div');
+  lockBtn.className = 'jb_btn';
+  lockBtn.id = 'lockNext';
+  lockBtn.textContent = '下一节';
+  document.body.appendChild(lockBtn);
+  lockBtn.addEventListener('click', () => { lockClicks += 1; });
+
+  mod.__setSettings(Object.assign({}, baseSet, { autoNext: true, submitGap: 0 }));
+  mod.__setSubmitted(false);
+  mod.__resetDialogThrottle();
+
+  mod.clickNextChapter();
+  check('16.1 首次点击生效', lockClicks === 1, lockClicks);
+  mod.clickNextChapter();
+  check('16.2 紧接着再点被锁住（不连跳两节）', lockClicks === 1, lockClicks);
+
+  mod.__resetDialogThrottle();
+  check('16.3 重置后立即可点', mod.clickNextChapter() === true && lockClicks === 2, lockClicks);
+
+  // 16.4 autoNext 关闭时，自动调用不翻页（用户手动点仍可用）
+  mod.__setSettings(Object.assign({}, baseSet, { autoNext: false }));
+  mod.__resetDialogThrottle();
+  check('16.4 autoNext 关闭时不自动翻页', mod.clickNextChapter() === false && lockClicks === 2, lockClicks);
+  check('16.5 autoNext 关闭时用户手动点仍可翻页', mod.clickNextChapter(true) === true && lockClicks === 3, lockClicks);
+
+  mod.__setSettings(Object.assign({}, baseSet, { autoNext: true }));
+  lockBtn.remove();
+
+  /* 17. 无答案来源时不进入无界重试（曾经每 2s 白跑一次，永不停止） */
+  mod.__resetDialogThrottle();
+  mod.__setSubmitted(false);
+  mod.__setSettings(Object.assign({}, baseSet, {
+    autoAnswer: true, autoSubmitPage: false, useAI: false, useBank: false, submitGap: 0
+  }));
+
+  const quiz = document.createElement('div');
+  quiz.className = 'TiMu';
+  quiz.innerHTML = '<div class="Zy_TItle"><span class="fl">1.（单选题）以下哪个是浏览器扩展的清单文件？</span></div>' +
+    '<ul class="Zy_ulTop">' +
+    '<li data="A"><span>A、manifest.json</span></li>' +
+    '<li data="B"><span>B、package.json</span></li>' +
+    '</ul>';
+  document.body.appendChild(quiz);
+  const quizRoot = quiz;
+
+  check('17.1 识别到该题', mod.findQuestionGroups().some((g) => g.root === quizRoot));
+
+  // 第一次：应把该题标记为 done（而非 retry），第二次 needsWork 就不再为真
+  mod.__setSettings(Object.assign({}, baseSet, {
+    autoAnswer: true, autoSubmitPage: false, useAI: false, useBank: false, submitGap: 0
+  }));
+  mod.__setSubmitted(false);
+  mod.__resetDialogThrottle();
+
+  // 通过 answerQuiz 走一遍
+  await mod.answerQuiz(true);
+  const st1 = mod.__rootStateOf(quizRoot);
+  check('17.2 无答案来源时题目进入终态 done', !!st1 && st1.phase === 'done', st1 && st1.phase);
+  check('17.3 终态后 needsWork 为 false（不再空转）', mod.needsWork() === false, mod.needsWork());
+
+  quiz.remove();
 
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exit(fail ? 1 : 0);

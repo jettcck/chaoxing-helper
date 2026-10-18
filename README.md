@@ -43,11 +43,12 @@ README.txt                     study_helper.py 使用说明
 
 ```bash
 node chaoxing-extension/test_core.js
+node chaoxing-extension/test_shared.js
 node chaoxing-extension/test_background.js
 NODE_PATH=<node_modules 路径> node chaoxing-extension/test_dom.js   # 需要 jsdom
 ```
 
-合计 124 项断言。
+合计 153 项断言（41 + 19 + 28 + 65）。
 
 ## 命令行题库工具
 
