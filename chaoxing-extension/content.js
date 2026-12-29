@@ -11,7 +11,7 @@
 
   // 默认值统一来自 shared.js（manifest 里先于本脚本注入），避免两份 DEFAULTS 漂移
   var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
-  var SCRIPT_VERSION = '1.14.0';
+  var SCRIPT_VERSION = '1.15.0';
   var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
     autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
     useAI: true, batchAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
@@ -997,12 +997,13 @@
   /** 学习通作业/测验页优先，其次通用结构 */
   var OPTION_SELECTORS = [
     '.Zy_ulTop li', '.Zy_ulBottom li', '.Zy_ulTop > li', '.ZY_ulTop li', '.Zy_ulTop2 li',
+    '.stem_answer .clearfix', '.answerBg', '.answer_p',
     '.TiMu ul li', '.TiMu .option', '.options li', '.option', '.choices li',
     '.answerOption li', 'ul.options li', 'li.option', '.answer li', '.cy li', '.select_li', 'label'
   ];
 
   var STEM_SELECTORS = [
-    '[data-question-stem]', '.mark_name', '.mark_title', '.questionStem', '.question-title',
+    '[data-question-stem]', '.mark_name', '.mark_title', '.newZy_TItle', '.questionStem', '.question-title',
     '.Zy_TItle .fl', '.Zy_TItle', '.TiMu_title', '.Cy_TItle', '.Cy_TItitle .clearfix',
     '.Cy_TItitle', '.qtContent', '.q-title', '.subject .title', '.stem', '.q-stem'
   ];
@@ -1364,6 +1365,18 @@
     return false;
   }
 
+  /** 检测学习通字体加密混淆（font-cxsecret），避免读取乱码直接送 AI 误答 */
+  function hasFontObfuscation(scope) {
+    if (!scope || !scope.querySelectorAll) return false;
+    try {
+      if (scope.matches && scope.matches('.font-cxsecret, [class*="cxsecret"]')) return true;
+      var nodes = scope.querySelectorAll('.font-cxsecret, [class*="cxsecret"], [style*="font-cxsecret"]');
+      return nodes.length > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /** 判断题目是否需要人工完成（上传文件 / PDF报告 / 实验报告 / 已有人工草稿），避免抢焦点、覆盖内容或误交 */
   function manualWorkReason(root, stem, options, fills) {
     if (options && options.length) return '';
@@ -1562,22 +1575,27 @@
     cacheDirty = true;
   }
 
+  var UNVERIFIED_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+
   function lookupCache(stem) {
     var entry = cache[norm(stem)];
     if (!entry || !entry.answer) return null;
     var badList = entry.bad || [];
     var repeated = badList.some(function (b) { return sameLetters(b, entry.answer); });
-    if (!repeated) entry.updatedAt = Date.now();
-    return { answer: entry.answer, bad: badList, stale: repeated };
+    var expired = !entry.verified && Number(entry.updatedAt) > 0 &&
+      (Date.now() - Number(entry.updatedAt) > UNVERIFIED_CACHE_TTL_MS);
+    if (!repeated && !expired) entry.updatedAt = Date.now();
+    return { answer: entry.answer, bad: badList, stale: repeated || expired, expired: expired };
   }
 
   /* ================= 大模型调用 ================= */
 
-  function askAI(messages, maxTokens, images) {
+  function askAI(messages, maxTokens, images, crossCheck) {
     return new Promise(function (resolve) {
       try {
         var payload = { type: 'LLM_CHAT', messages: messages, maxTokens: maxTokens };
         if (Array.isArray(images) && images.length) payload.images = images;
+        if (crossCheck) payload.crossCheck = true;
         chrome.runtime.sendMessage(payload, function (resp) {
           if (chrome.runtime.lastError) {
             resolve({ ok: false, error: chrome.runtime.lastError.message });
@@ -1619,10 +1637,11 @@
       st.aiCalls = (st.aiCalls || 0) + 1;
       var feedback = st.answerFeedback || (st.wrongLetters || []).join(',') || (cached && cached.bad ? cached.bad.join(',') : '');
       var images = root ? collectImageUrls(root) : [];
+      var crossCheck = mode.kind === 'choice' && isHardQuestion(stem, options);
       chain = askAI([
         { role: 'system', content: '你是严谨的学习通课程答题助手，只输出 JSON，不要输出 JSON 外的说明。' },
         { role: 'user', content: buildPrompt(stem, texts, feedback, mode) }
-      ], mode.kind === 'essay' ? Math.min(4096, Math.max(1000, mode.minLength * 3 + 300)) : Math.min(2000, Math.max(600, mode.count * 80)), images).then(function (resp) {
+      ], mode.kind === 'essay' ? Math.min(4096, Math.max(1000, mode.minLength * 3 + 300)) : Math.min(2000, Math.max(600, mode.count * 80)), images, crossCheck).then(function (resp) {
         if (resp && resp.ok && resp.answer) {
           var parsed = parseModelAnswer(resp.answer, mode);
           if (parsed) {
@@ -1631,7 +1650,8 @@
               var check = freeTextValues(parsed, mode);
               if (check.error) { st.answerFeedback = check.error; state.lastError = check.error; return null; }
             }
-            state.lastAction = (resp.usedFallback ? '备用模型返回答案：' : 'AI 返回答案：') + parsed;
+            var tag = resp.crossChecked ? (resp.agreed ? '双模型一致：' : '双模型仲裁：') : (resp.usedFallback ? '备用模型返回答案：' : 'AI 返回答案：');
+            state.lastAction = tag + parsed;
             return { answer: parsed, from: 'ai', raw: resp.answer };
           }
           state.lastError = 'AI 返回无法解析：' + String(resp.answer).slice(0, 40);
@@ -1722,6 +1742,14 @@
       }
       st.phase = 'done';
       state.lastAction = '未找到选项或输入框，已跳过';
+      return Promise.resolve(false);
+    }
+
+    if (hasFontObfuscation(root)) {
+      st.phase = 'manual';
+      st.manualReason = '检测到字体加密混淆（font-cxsecret），避免乱码误答';
+      state.lastError = st.manualReason;
+      state.lastAction = st.manualReason;
       return Promise.resolve(false);
     }
 
@@ -1940,6 +1968,11 @@
 
     var blocked = false;
     var manualBlockedReason = '';
+    if (hasFontObfuscation(document)) {
+      state.lastError = '检测到页面包含字体加密混淆（font-cxsecret），已阻止自动提交';
+      state.lastAction = state.lastError;
+      return false;
+    }
     if (hasFileUploadControl(document)) {
       state.lastAction = '检测到页面包含文件上传/附件提交，已阻止自动提交';
       return false;
@@ -2535,6 +2568,8 @@
       exportDomSnapshot: exportDomSnapshot,
       manualWorkReason: manualWorkReason,
       hasFileUploadControl: hasFileUploadControl,
+      hasFontObfuscation: hasFontObfuscation,
+      lookupCache: lookupCache,
       userIsEditing: userIsEditing,
       answerQuiz: answerQuiz,
       isInlineQuiz: isInlineQuiz,

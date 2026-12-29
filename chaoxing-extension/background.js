@@ -374,6 +374,26 @@ function buildFallbackConfig(cfg) {
   };
 }
 
+function extractChoiceKey(rawText) {
+  var raw = String(rawText == null ? '' : rawText).normalize('NFKC').trim();
+  if (!raw) return '';
+  var m = raw.match(/\{[\s\S]*\}/);
+  var val = raw;
+  if (m) {
+    try {
+      var parsed = JSON.parse(m[0]);
+      var v = parsed.answer != null ? parsed.answer : (parsed.answers != null ? parsed.answers : parsed.result);
+      if (Array.isArray(v)) val = v.join(',');
+      else if (v != null) val = String(v);
+    } catch (e) { /* fallback to raw */ }
+  }
+  var letters = val.toUpperCase().match(/[A-Z]/g);
+  if (letters && letters.length && /^[A-Za-z\s,，、;；]+$/.test(val.trim())) {
+    return Array.from(new Set(letters)).sort().join(',');
+  }
+  return val.replace(/\s+/g, '').toLowerCase();
+}
+
 function chatWithFallback(cfg, messages, maxTokens, images) {
   return chat(cfg, messages, maxTokens, images).then(function (res) {
     if (res && res.ok) return res;
@@ -385,6 +405,40 @@ function chatWithFallback(cfg, messages, maxTokens, images) {
         return fbRes;
       }
       return fbRes || res;
+    });
+  });
+}
+
+function chatCrossCheck(cfg, messages, maxTokens, images) {
+  var fb = buildFallbackConfig(cfg);
+  if (!fb) return chatWithFallback(cfg, messages, maxTokens, images);
+  return Promise.all([
+    chat(cfg, messages, maxTokens, images),
+    chat(fb, messages, maxTokens, images)
+  ]).then(function (pair) {
+    var p = pair[0], b = pair[1];
+    if (p && p.ok && (!b || !b.ok)) return p;
+    if ((!p || !p.ok) && b && b.ok) { b.usedFallback = true; return b; }
+    if (!p || !p.ok) return p || b;
+    var kp = extractChoiceKey(p.answer);
+    var kb = extractChoiceKey(b.answer);
+    if (kp && kb && kp === kb) {
+      return { ok: true, answer: p.answer, model: cfg.model + '+' + fb.model, crossChecked: true, agreed: true };
+    }
+    var arbMessages = messages.concat([
+      {
+        role: 'user',
+        content: '两位助手给出了不同答案，请逐项重新核对题干、否定词与选项，给出唯一最终答案。\n' +
+          '模型A（' + cfg.model + '）：' + String(p.answer).slice(0, 400) + '\n' +
+          '模型B（' + fb.model + '）：' + String(b.answer).slice(0, 400) + '\n' +
+          '请只输出 JSON：{"reason":"核对依据","answer":"最终字母或答案"}'
+      }
+    ]);
+    return chat(cfg, arbMessages, maxTokens || 600, images).then(function (arb) {
+      if (arb && arb.ok) {
+        return { ok: true, answer: arb.answer, model: cfg.model + '(仲裁)', crossChecked: true, agreed: false };
+      }
+      return p;
     });
   });
 }
@@ -577,6 +631,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     getConfig().then(function (cfg) {
       if (!cfg.baseUrl) return { ok: false, error: '未配置接口地址' };
       if (!cfg.apiKey && !isLocal(cfg.baseUrl)) return { ok: false, error: '未配置 API Key' };
+      if (msg.crossCheck) return chatCrossCheck(cfg, msg.messages, msg.maxTokens, msg.images);
       return chatWithFallback(cfg, msg.messages, msg.maxTokens, msg.images);
     }).then(function (r) {
       sendResponse(r || { ok: false, error: '未知错误' });

@@ -638,6 +638,36 @@ function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
     snap.includes('[email]') && snap.includes('[phone]') && !snap.includes('token=secret123'), snap.slice(0, 300));
   sensitive.remove();
 
+  /* 21. v1.15.0：字体加密混淆检测（font-cxsecret）+ 未验证缓存过期 */
+  const obf = document.createElement('div');
+  obf.className = 'TiMu font-cxsecret';
+  obf.innerHTML =
+    '<div class="Zy_TItle">1【单选题】加密乱码题干测试</div>' +
+    '<ul class="Zy_ulTop">' +
+      '<li data="A"><span>A、甲</span></li>' +
+      '<li data="B"><span>B、乙</span></li>' +
+    '</ul>';
+  document.body.appendChild(obf);
+  check('21.1 检测到 font-cxsecret 字体加密节点', mod.hasFontObfuscation(obf) === true);
+  let obfCalls = 0;
+  const origSend2 = global.chrome.runtime.sendMessage;
+  global.chrome.runtime.sendMessage = (msg, cb) => {
+    if (msg && msg.type === 'LLM_CHAT') obfCalls += 1;
+    if (cb) cb({ ok: true, answer: '{"answer":"A"}' });
+  };
+  await mod.answerQuiz(true);
+  check('21.2 字体加密题跳过 AI 调用并阻止自动提交', obfCalls === 0 && mod.maybeSubmitPage() === false, obfCalls);
+  global.chrome.runtime.sendMessage = origSend2;
+  obf.remove();
+
+  const oldTs = Date.now() - 3 * 60 * 60 * 1000;
+  mod.__setCache({
+    '未验证旧题': { answer: 'A', bad: [], verified: false, updatedAt: oldTs },
+    '已验证好题': { answer: 'B', bad: [], verified: true, updatedAt: oldTs }
+  });
+  check('21.3 未验证缓存超过 2 小时自动标记过期', mod.lookupCache('未验证旧题').expired === true);
+  check('21.4 已验证正确缓存不过期', mod.lookupCache('已验证好题').expired === false && mod.lookupCache('已验证好题').stale === false);
+
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exit(fail ? 1 : 0);
 })().catch(function (e) {

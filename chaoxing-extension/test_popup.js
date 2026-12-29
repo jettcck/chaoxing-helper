@@ -146,6 +146,11 @@ async function test(name, fn) {
     assert.match(p.doc.getElementById('quizBarLabel').textContent, /3\/3.*人工 1/);
     assert.match(p.doc.getElementById('status').textContent, /已保护需人工 1 题/);
   });
+  await test('选择 4x 以上高倍速时显示服务端风控提示', async () => {
+    const p = await popup({ scriptVersion: manifest.version, speed: 4 });
+    p.doc.querySelector('#speedGrid button[data-speed="4"]').click(); await p.flush();
+    assert.match(p.doc.getElementById('speedHint').textContent, /风控|1x–2x/);
+  });
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exitCode = fail ? 1 : 0;
 })().catch(e => { console.error(e); process.exitCode = 3; });

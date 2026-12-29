@@ -125,8 +125,19 @@
 
   function markSpeed(speed) {
     var btns = document.querySelectorAll('#speedGrid button');
+    var num = parseFloat(speed);
     for (var i = 0; i < btns.length; i++) {
-      btns[i].classList.toggle('active', parseFloat(btns[i].getAttribute('data-speed')) === parseFloat(speed));
+      btns[i].classList.toggle('active', parseFloat(btns[i].getAttribute('data-speed')) === num);
+    }
+    var hint = $('speedHint');
+    if (hint) {
+      if (num > 2) {
+        hint.textContent = '⚠ 注意：' + num + 'x 高倍速可能触发学习通服务端风控（播完黄点不变绿），正式计分课程建议使用 1x–2x。';
+        hint.style.color = '#ffd085';
+      } else {
+        hint.textContent = '点击即对当前页视频立即生效，并被持续维持。正式计分课程建议使用 1x–2x。';
+        hint.style.color = '';
+      }
     }
   }
 

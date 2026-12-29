@@ -350,6 +350,34 @@ function check(name, cond, extra) {
     fetchLog.length === 2 && fetchLog[0].body.temperature === 0,
     { r, calls: fetchLog.length, temp: fetchLog[0] && fetchLog[0].body.temperature });
 
+  /* 22. v1.15.0：易错题双模型交叉复核（一致直出 / 分歧仲裁） */
+  fetchLog = [];
+  fetchImpl = (url) => {
+    if (url.includes('primary.example.com')) return jsonResponse({ choices: [{ message: { content: '{"reason":"主模型","answer":"A,C"}' } }] });
+    return jsonResponse({ choices: [{ message: { content: '{"reason":"备模型","answer":"C,A"}' } }] });
+  };
+  r = await respond({ type: 'LLM_CHAT', messages: [{ role: 'user', content: '多选题' }], crossCheck: true });
+  check('双模型交叉复核：答案顺序不同但集合一致时直接放行不仲裁',
+    r.ok === true && r.crossChecked === true && r.agreed === true && fetchLog.length === 2,
+    { r, calls: fetchLog.length });
+
+  fetchLog = [];
+  let arbSeen = false;
+  fetchImpl = (url, opts) => {
+    const b = JSON.parse(opts.body);
+    const lastMsg = b.messages[b.messages.length - 1].content;
+    if (lastMsg.includes('两位助手给出了不同答案')) {
+      arbSeen = true;
+      return jsonResponse({ choices: [{ message: { content: '{"reason":"仲裁核对","answer":"B"}' } }] });
+    }
+    if (url.includes('primary.example.com')) return jsonResponse({ choices: [{ message: { content: '{"reason":"主模型","answer":"A"}' } }] });
+    return jsonResponse({ choices: [{ message: { content: '{"reason":"备模型","answer":"B"}' } }] });
+  };
+  r = await respond({ type: 'LLM_CHAT', messages: [{ role: 'user', content: '易错题' }], crossCheck: true });
+  check('双模型交叉复核：答案分歧时触发仲裁并返回最终结果',
+    r.ok === true && r.crossChecked === true && r.agreed === false && arbSeen && fetchLog.length === 3 && /B/.test(r.answer),
+    { r, calls: fetchLog.length, arbSeen });
+
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exit(fail ? 1 : 0);
 })().catch(function (e) {
