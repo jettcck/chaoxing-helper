@@ -11,7 +11,7 @@
 
   // 默认值统一来自 shared.js（manifest 里先于本脚本注入），避免两份 DEFAULTS 漂移
   var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
-  var SCRIPT_VERSION = '1.13.0';
+  var SCRIPT_VERSION = '1.13.1';
   var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
     autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
     useAI: true, batchAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
@@ -1345,10 +1345,72 @@
     return seq.then(function () { return ok; });
   }
 
+  var lastUserEditAt = 0;
+  var USER_EDIT_PAUSE_MS = 5000;
+  var UPLOAD_REPORT_RE = /(?:上传|提交|附上|附交)\s*(?:.{0,12})?(?:附件|文件|pdf|word|doc|docx|ppt|pptx|zip|rar|压缩包|报告|论文|截图|作业)|(?:pdf\s*报告|实验报告|课程报告|课程论文|调研报告|实习报告|读书报告|附件形式|以附件|word\s*文档|电子版报告)/i;
+
+  function hasFileUploadControl(scope) {
+    if (!scope || !scope.querySelectorAll) return false;
+    var inputs = scope.querySelectorAll('input[type="file"]');
+    for (var i = 0; i < inputs.length; i++) {
+      var el = inputs[i];
+      if (!el.closest || !el.closest(EDITOR_CHROME)) return true;
+    }
+    var areas = scope.querySelectorAll('.ans-attach-online, .attachBox, .uploadBox, .fileUpload, [class*="upload-btn"], [class*="uploadBtn"]');
+    for (var j = 0; j < areas.length; j++) {
+      if (visible(areas[j]) && (!areas[j].closest || !areas[j].closest(EDITOR_CHROME))) return true;
+    }
+    return false;
+  }
+
+  /** 判断题目是否需要人工完成（上传文件 / PDF报告 / 实验报告 / 已有人工草稿），避免抢焦点、覆盖内容或误交 */
+  function manualWorkReason(root, stem, options, fills) {
+    if (options && options.length) return '';
+    if (hasFileUploadControl(root)) return '包含文件上传/附件控件';
+    if (UPLOAD_REPORT_RE.test(String(stem || ''))) return '题目要求提交附件/PDF/报告';
+    if (fills && fills.length) {
+      var st = rootStates.get(root);
+      var filledByUs = st && st.chosenLetters && st.chosenLetters.length > 0;
+      if (!filledByUs && fills.some(function (el) { return writtenText(el).length > 0; })) {
+        return '输入框已有人工内容';
+      }
+    }
+    return '';
+  }
+
+  function isEditableElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT') {
+      var type = String(el.type || 'text').toLowerCase();
+      return /^(text|search|number|email|url|tel|password|file)$/.test(type);
+    }
+    var ce = String(el.getAttribute && el.getAttribute('contenteditable') || '').toLowerCase();
+    if (ce === 'true' || ce === 'plaintext-only') return true;
+    return !!(el.ownerDocument && el.ownerDocument.designMode === 'on' && tag === 'BODY');
+  }
+
+  function userIsEditing() {
+    if (lastUserEditAt && Date.now() - lastUserEditAt < USER_EDIT_PAUSE_MS) return true;
+    try {
+      var active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement && isEditableElement(active)) {
+        return true;
+      }
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+
   function setInputValue(el, value) {
     var win = el.ownerDocument.defaultView;
     var rich = el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA';
-    el.focus();
+    var active = null;
+    try { active = el.ownerDocument.activeElement; } catch (e0) { active = null; }
+    var shouldFocus = !active || active === el.ownerDocument.body || active === el.ownerDocument.documentElement;
+    if (shouldFocus && el.focus) {
+      try { el.focus(); } catch (e1) { /* ignore */ }
+    }
     if (rich) {
       // 使用 textContent 和文本节点，模型返回的 HTML 作为文字保留，不能注入页面。
       el.textContent = '';
@@ -1366,7 +1428,9 @@
     el.dispatchEvent(new win.Event('input', { bubbles: true }));
     el.dispatchEvent(new win.Event('change', { bubbles: true }));
     el.dispatchEvent(new win.KeyboardEvent('keyup', { bubbles: true, key: ' ' }));
-    el.blur();
+    if (shouldFocus && el.blur) {
+      try { el.blur(); } catch (e2) { /* ignore */ }
+    }
     if (rich && el.ownerDocument.defaultView.frameElement) {
       var frame = el.ownerDocument.defaultView.frameElement;
       frame.dispatchEvent(new frame.ownerDocument.defaultView.Event('change', { bubbles: true }));
@@ -1376,7 +1440,10 @@
   function writtenText(el) {
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return String(el.value || '').trim();
     var copy = el.cloneNode(true);
-    Array.prototype.forEach.call(copy.querySelectorAll('br'), function (br) { br.replaceWith('\n'); });
+    if (copy.querySelectorAll) {
+      Array.prototype.forEach.call(copy.querySelectorAll('script, style, noscript'), function (n) { n.remove(); });
+      Array.prototype.forEach.call(copy.querySelectorAll('br'), function (br) { br.replaceWith('\n'); });
+    }
     return String(copy.textContent || '').trim();
   }
 
@@ -1596,6 +1663,7 @@
     for (var i = 0; i < groups.length; i++) {
       var st = rootStates.get(groups[i].root);
       if (!st) return true;
+      if (st.phase === 'manual' || st.phase === 'done' || st.phase === 'selected') continue;
       if (st.phase === 'new' || st.phase === 'retry') return true;
       if (st.phase === 'cooldown' && Date.now() >= st.cooldownUntil) return true;
       if (st.phase === 'submitted' && Date.now() - st.lastAt > 5000) return true;
@@ -1643,6 +1711,14 @@
       }
       st.phase = 'done';
       state.lastAction = '未找到选项或输入框，已跳过';
+      return Promise.resolve(false);
+    }
+
+    var manualReason = manualWorkReason(root, stem, options, fills);
+    if (manualReason) {
+      st.phase = 'manual';
+      st.manualReason = manualReason;
+      state.lastAction = '跳过自动填写（' + manualReason + '）：' + stem.slice(0, 20);
       return Promise.resolve(false);
     }
 
@@ -1769,7 +1845,7 @@
 
   function handleRoot(root) {
     var st = getRootState(root);
-    if (st.phase === 'done' || st.phase === 'selected') return Promise.resolve(false);
+    if (st.phase === 'done' || st.phase === 'selected' || st.phase === 'manual') return Promise.resolve(false);
     if (st.phase === 'cooldown') {
       if (Date.now() < st.cooldownUntil) return Promise.resolve(false);
       st.phase = 'retry';
@@ -1852,9 +1928,19 @@
     if (!groups.length) return false;
 
     var blocked = false;
+    var manualBlockedReason = '';
+    if (hasFileUploadControl(document)) {
+      state.lastAction = '检测到页面包含文件上传/附件提交，已阻止自动提交';
+      return false;
+    }
     groups.forEach(function (g) {
       var st = rootStates.get(g.root);
       if (!st) { blocked = true; return; }
+      if (st.phase === 'manual') {
+        blocked = true;
+        manualBlockedReason = st.manualReason || '包含需人工完成的题目';
+        return;
+      }
       if (st.phase === 'selected' || st.phase === 'submitted') {
         if (st.textMode) {
           var fields = collectFillInputs(g.root), answers = st.chosenLetters;
@@ -1868,7 +1954,9 @@
       blocked = true;
     });
     if (blocked) {
-      state.lastAction = '尚有题目未成功作答，暂不自动提交';
+      state.lastAction = manualBlockedReason
+        ? ('已阻止自动提交：' + manualBlockedReason)
+        : '尚有题目未成功作答，暂不自动提交';
       return false;
     }
 
@@ -2094,6 +2182,10 @@
 
   function answerQuiz(force) {
     if (answering) return Promise.resolve({ ok: false, busy: true });
+    if (!force && userIsEditing()) {
+      state.lastAction = '检测到你正在手动编辑，已暂缓自动答题';
+      return Promise.resolve({ ok: false, userEditing: true });
+    }
     var now = Date.now();
     if (!force && now - lastAnswerAt < 2500) return Promise.resolve({ ok: false, throttled: true });
     lastAnswerAt = now;
@@ -2359,13 +2451,24 @@
   setInterval(tick, 2000);
   tick();
 
+  // 记录用户手动输入/按键，避免自动答题在用户编辑期间抢焦点或覆盖草稿
+  try {
+    ['input', 'keydown', 'change'].forEach(function (evName) {
+      document.addEventListener(evName, function (e) {
+        if (e && e.isTrusted && isEditableElement(e.target)) {
+          lastUserEditAt = Date.now();
+        }
+      }, true);
+    });
+  } catch (e) { /* 无 DOM 环境 */ }
+
   var moTimer = null;
   try {
     new MutationObserver(function () {
       if (moTimer) return;
       moTimer = setTimeout(function () {
         moTimer = null;
-        if (settings.autoAnswer && needsWork()) answerQuiz(false);
+        if (settings.autoAnswer && !userIsEditing() && needsWork()) answerQuiz(false);
       }, 600);
     }).observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) { /* 无 DOM 环境 */ }
@@ -2410,6 +2513,9 @@
       checkChapterChange: checkChapterChange,
       dumpQuestions: dumpQuestions,
       exportDomSnapshot: exportDomSnapshot,
+      manualWorkReason: manualWorkReason,
+      hasFileUploadControl: hasFileUploadControl,
+      userIsEditing: userIsEditing,
       answerQuiz: answerQuiz,
       isInlineQuiz: isInlineQuiz,
       isIdleSubframe: isIdleSubframe,

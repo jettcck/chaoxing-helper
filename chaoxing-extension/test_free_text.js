@@ -164,5 +164,43 @@ async function test(name, fn) {
     const p = page(q('q', '【填空题】HTTP端口是多少？', '<input>'), '{"answer":["80","443"]}');
     await p.mod.answerQuiz(true); assert.equal(p.doc.querySelector('input').value, ''); assert.equal(p.submits(), 0);
   });
+  await test('包含文件上传控件的PDF报告作业跳过自动填写并阻止自动提交', async () => {
+    const p = page(q('q', '【论述题】请提交你的分析说明。', '<input type="file"><textarea></textarea>'), JSON.stringify({ answer: essay }));
+    p.mod.__setSettings({ autoAnswer: false, autoPlay: false, useAI: true, autoSubmitPage: true });
+    await p.mod.answerQuiz(true);
+    assert.equal(p.requests.length, 0);
+    assert.equal(p.doc.querySelector('textarea').value, '');
+    assert.equal(p.mod.maybeSubmitPage(), false);
+    assert.equal(p.submits(), 0);
+    assert.equal(p.mod.needsWork(), false);
+  });
+  await test('题干要求上传PDF/实验报告时不自动写入也不自动提交', async () => {
+    const p = page(q('q', '【简答题】请上传实验报告PDF文件作为附件提交。', '<div contenteditable="true"></div>'), JSON.stringify({ answer: essay }));
+    p.mod.__setSettings({ autoAnswer: false, autoPlay: false, useAI: true, autoSubmitPage: true });
+    await p.mod.answerQuiz(true);
+    assert.equal(p.requests.length, 0);
+    assert.equal(p.mod.writtenText(p.doc.querySelector('[contenteditable]')), '');
+    assert.equal(p.mod.maybeSubmitPage(), false);
+    assert.equal(p.submits(), 0);
+  });
+  await test('输入框已有人工草稿时不覆盖、不调AI、不自动提交', async () => {
+    const p = page(q('q', '【论述题】谈谈你对课程内容的理解。', '<textarea>这是我自己写的草稿</textarea>'), JSON.stringify({ answer: essay }));
+    p.mod.__setSettings({ autoAnswer: false, autoPlay: false, useAI: true, autoSubmitPage: true });
+    await p.mod.answerQuiz(true);
+    assert.equal(p.requests.length, 0);
+    assert.equal(p.doc.querySelector('textarea').value, '这是我自己写的草稿');
+    assert.equal(p.submits(), 0);
+  });
+  await test('用户正在输入框编辑时自动答题暂缓不抢焦点', async () => {
+    const p = page(q('q', '【填空题】HTTP端口是多少？', '<input id="draft">'), '{"answer":"80"}');
+    const el = p.doc.getElementById('draft');
+    el.focus();
+    Object.defineProperty(p.doc, 'activeElement', { configurable: true, get: () => el });
+    assert.equal(p.mod.userIsEditing(), true);
+    const res = await p.mod.answerQuiz(false);
+    assert.equal(res.ok, false);
+    assert.equal(res.userEditing, true);
+    assert.equal(p.requests.length, 0);
+  });
   console.log(`\n结果：${pass} 通过，${fail} 失败`); process.exitCode = fail ? 1 : 0;
 })().catch(e => { console.error(e); process.exitCode = 1; });
