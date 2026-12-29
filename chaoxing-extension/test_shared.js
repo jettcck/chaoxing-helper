@@ -64,6 +64,14 @@ check('manifest 通过 optional_host_permissions 按需请求自定义接口域�
   Array.isArray(mf.optional_host_permissions) && mf.optional_host_permissions.indexOf('https://*/*') !== -1,
   mf.optional_host_permissions);
 
+const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+const contentSrc = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
+const verMatch = contentSrc.match(/var\s+SCRIPT_VERSION\s*=\s*'([^']+)'/);
+const scriptVer = verMatch ? verMatch[1] : '';
+check('manifest.json、package.json 与 content.js 版本号严格一致',
+  !!mf.version && mf.version === pkg.version && mf.version === scriptVer,
+  { manifest: mf.version, package: pkg.version, script: scriptVer });
+
 const html = fs.readFileSync(path.join(__dirname, 'popup.html'), 'utf8');
 const iShared = html.indexOf('shared.js');
 const iPopup = html.indexOf('popup.js');

@@ -202,5 +202,17 @@ async function test(name, fn) {
     assert.equal(res.userEditing, true);
     assert.equal(p.requests.length, 0);
   });
+  await test('用户在同源 iframe 富文本内编辑时同样识别为编辑中不抢焦点', async () => {
+    const p = page(q('q', '【论述题】谈谈课程理解。', '<iframe id="ed"></iframe>'), JSON.stringify({ answer: essay }));
+    const frame = p.doc.getElementById('ed');
+    const body = frame.contentDocument.body;
+    Object.defineProperty(p.doc, 'activeElement', { configurable: true, get: () => frame });
+    Object.defineProperty(frame.contentDocument, 'activeElement', { configurable: true, get: () => body });
+    assert.equal(p.mod.userIsEditing(), true);
+    const res = await p.mod.answerQuiz(false);
+    assert.equal(res.ok, false);
+    assert.equal(res.userEditing, true);
+    assert.equal(p.requests.length, 0);
+  });
   console.log(`\n结果：${pass} 通过，${fail} 失败`); process.exitCode = fail ? 1 : 0;
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -133,6 +133,19 @@ async function test(name, fn) {
     assert.equal(p.doc.getElementById('errorBanner').hidden, false);
     assert.match(p.doc.getElementById('errorBanner').textContent, /429/);
   });
+  await test('需人工处理的题目在徽标、进度条和状态中明确区分', async () => {
+    const p = await popup({
+      scriptVersion: manifest.version,
+      questions: 4,
+      pendingQuestions: 0,
+      manualQuestions: 1
+    });
+    assert.match(p.doc.getElementById('quizBadge').textContent, /人工 1/);
+    assert.match(p.doc.getElementById('quizBadge').className, /\bwarn\b/);
+    assert.equal(p.doc.getElementById('quizBarFill').style.width, '100%');
+    assert.match(p.doc.getElementById('quizBarLabel').textContent, /3\/3.*人工 1/);
+    assert.match(p.doc.getElementById('status').textContent, /已保护需人工 1 题/);
+  });
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exitCode = fail ? 1 : 0;
 })().catch(e => { console.error(e); process.exitCode = 3; });

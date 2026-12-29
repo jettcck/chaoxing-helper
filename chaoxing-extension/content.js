@@ -11,7 +11,7 @@
 
   // 默认值统一来自 shared.js（manifest 里先于本脚本注入），避免两份 DEFAULTS 漂移
   var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
-  var SCRIPT_VERSION = '1.13.1';
+  var SCRIPT_VERSION = '1.13.2';
   var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
     autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
     useAI: true, batchAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
@@ -1395,7 +1395,17 @@
     if (lastUserEditAt && Date.now() - lastUserEditAt < USER_EDIT_PAUSE_MS) return true;
     try {
       var active = document.activeElement;
-      if (active && active !== document.body && active !== document.documentElement && isEditableElement(active)) {
+      for (var depth = 0; active && depth < 4 && String(active.tagName || '').toUpperCase() === 'IFRAME'; depth++) {
+        try {
+          var doc = active.contentDocument;
+          if (!doc) return false;
+          if (doc.designMode === 'on') return true;
+          active = doc.activeElement;
+        } catch (e1) {
+          return false;
+        }
+      }
+      if (active && isEditableElement(active)) {
         return true;
       }
     } catch (e) { /* ignore */ }
@@ -2381,10 +2391,15 @@
     if (msg.type === 'GET_STATE') {
       ensureBankLoaded();
       var currentGroups = findQuestionGroups();
-      var pendingCount = currentGroups.filter(function (g) {
+      var manualCount = 0;
+      var pendingCount = 0;
+      currentGroups.forEach(function (g) {
         var rst = rootStates.get(g.root);
-        return !rst || (rst.phase !== 'selected' && rst.phase !== 'submitted' && rst.phase !== 'done');
-      }).length;
+        if (rst && rst.phase === 'manual') { manualCount += 1; return; }
+        if (!rst || (rst.phase !== 'selected' && rst.phase !== 'submitted' && rst.phase !== 'done')) {
+          pendingCount += 1;
+        }
+      });
       sendResponse({
         ok: true,
         state: {
@@ -2405,6 +2420,7 @@
           cacheHits: state.cacheHits,
           questions: currentGroups.length,
           pendingQuestions: pendingCount,
+          manualQuestions: manualCount,
           submitted: pageSubmitDone,
           results: resultsDetected(),
           nextBtn: (function () {

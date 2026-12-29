@@ -242,10 +242,13 @@
       speedBadge.textContent = '倍速：' + (st.speed != null && st.speed > 0 ? st.speed + 'x' : '-');
     }
     var totalQ = st.questions | 0;
+    var manualQ = st.manualQuestions | 0;
     var quizBadge = $('quizBadge');
     if (quizBadge) {
-      quizBadge.textContent = totalQ > 0 ? ('题目：' + totalQ) : '题目：0';
-      quizBadge.className = 'badge ' + (totalQ > 0 ? 'ok' : '');
+      quizBadge.textContent = totalQ > 0
+        ? ('题目：' + totalQ + (manualQ > 0 ? '（人工 ' + manualQ + '）' : ''))
+        : '题目：0';
+      quizBadge.className = 'badge ' + (manualQ > 0 ? 'warn' : (totalQ > 0 ? 'ok' : ''));
     }
 
     var videoWrap = $('videoBarWrap');
@@ -267,11 +270,14 @@
     if (quizWrap) {
       if (totalQ > 0) {
         var pendingQ = st.pendingQuestions != null ? Math.min(totalQ, Math.max(0, st.pendingQuestions | 0)) : Math.max(0, totalQ - (st.answered | 0));
-        var doneQ = Math.max(0, totalQ - pendingQ);
-        var qPct = Math.min(100, Math.round((doneQ / totalQ) * 100));
+        var doneQ = Math.max(0, totalQ - pendingQ - manualQ);
+        var autoTotal = Math.max(0, totalQ - manualQ);
+        var qPct = autoTotal > 0 ? Math.min(100, Math.round((doneQ / autoTotal) * 100)) : 100;
         quizWrap.hidden = false;
         if ($('quizBarFill')) $('quizBarFill').style.width = qPct + '%';
-        if ($('quizBarLabel')) $('quizBarLabel').textContent = doneQ + '/' + totalQ + ' (' + qPct + '%)';
+        if ($('quizBarLabel')) {
+          $('quizBarLabel').textContent = doneQ + '/' + autoTotal + ' (' + qPct + '%)' + (manualQ > 0 ? ' · 人工 ' + manualQ : '');
+        }
       } else {
         quizWrap.hidden = true;
       }
@@ -304,6 +310,7 @@
       ((!st.scriptVersion || st.scriptVersion !== chrome.runtime.getManifest().version)
         ? '\n页面脚本需要更新：在扩展管理页重新加载本扩展，再点「更新页面脚本」。' : '') +
       '\n识别到题目：' + (st.questions | 0) +
+      ((st.manualQuestions | 0) > 0 ? '（已保护需人工 ' + (st.manualQuestions | 0) + ' 题）' : '') +
       '\n当前倍速：' + (st.speed != null ? st.speed + 'x' : '-') +
       '\n已作答：' + (st.answered | 0) + ' 次（AI ' + (st.aiCalls | 0) + '，缓存 ' + (st.cacheHits | 0) + '）' +
       '\n已提交标记：' + (st.submitted ? '是' : '否') +
