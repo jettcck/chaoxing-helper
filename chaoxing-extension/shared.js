@@ -5,6 +5,7 @@
   'use strict';
 
   var DEFAULTS = {
+    schemaVersion: 2,
     autoPlay: true,
     mute: true,
     speed: 1,
@@ -17,7 +18,7 @@
     skipDialog: true,
     fillInputs: true,
     autoSubmitInlineQuiz: true,
-    autoSubmitPage: true,
+    autoSubmitPage: false,   // 默认做完题不自动交卷，方便检查后再手动提交
     submitGap: 3   // 点"提交"后至少等 N 秒再点"下一节"，避免平台还没记上"已完成"就翻页
   };
 
@@ -41,6 +42,12 @@
         if (Number(src[k]) === m.from) s[k] = m.to;  // 存的是旧默认值 → 自动跟进
       });
     });
+    // v1.15.2：老版本默认 autoSubmitPage=true，一次性迁移为 false（留出检查时间）；
+    // 迁移后 schemaVersion=2，用户若后续手动重新勾选则会尊重用户选择。
+    if (!src.schemaVersion || Number(src.schemaVersion) < 2) {
+      s.autoSubmitPage = false;
+      s.schemaVersion = 2;
+    }
     return s;
   }
 

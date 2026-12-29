@@ -12,7 +12,7 @@ function check(name, cond, extra) {
 
 /* 1. 默认值本身 */
 check('默认 submitGap 为 3', DEFAULTS.submitGap === 3, DEFAULTS.submitGap);
-check('默认 autoSubmitPage 开启', DEFAULTS.autoSubmitPage === true);
+check('默认 autoSubmitPage 关闭（留出检查时间）', DEFAULTS.autoSubmitPage === false);
 check('默认 autoNext 开启', DEFAULTS.autoNext === true);
 check('默认 useAI 开启', DEFAULTS.useAI === true);
 check('默认 batchAI 开启', DEFAULTS.batchAI === true);
@@ -31,6 +31,9 @@ check('迁移不修改入参', oldStore.submitGap === 6, oldStore.submitGap);
 /* 3. 用户主动选的其它值不应被动 */
 check('用户选 10 保持 10', migrate({ submitGap: 10 }).submitGap === 10);
 check('用户选 0 保持 0', migrate({ submitGap: 0 }).submitGap === 0);
+check('旧版本存储的 autoSubmitPage=true 一次性迁移为 false', migrate({ autoSubmitPage: true }).autoSubmitPage === false);
+check('schemaVersion=2 后用户手动开启 autoSubmitPage 会被保留',
+  migrate({ schemaVersion: 2, autoSubmitPage: true }).autoSubmitPage === true);
 check('字符串 "6" 也能识别为旧默认并迁移', migrate({ submitGap: '6' }).submitGap === 3);
 
 /* 4. 空 / 缺键 */

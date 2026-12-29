@@ -8,9 +8,10 @@
   // 默认值与迁移统一来自 shared.js（popup.html 里先于本脚本加载）
   var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
   var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
+    schemaVersion: 2,
     autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
     useAI: true, batchAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
-    autoSubmitInlineQuiz: true, autoSubmitPage: true, submitGap: 3
+    autoSubmitInlineQuiz: true, autoSubmitPage: false, submitGap: 3
   };
   var migrateSettings = SHARED ? SHARED.migrate : function (s) { return Object.assign({}, DEFAULTS, s || {}); };
   var exportBank = SHARED && SHARED.exportBank ? SHARED.exportBank : function () { return []; };
@@ -154,6 +155,7 @@
 
   function collectSettings() {
     return {
+      schemaVersion: DEFAULTS.schemaVersion || 2,
       autoPlay: $('autoPlay').checked,
       mute: $('mute').checked,
       speed: currentSpeed(),

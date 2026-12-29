@@ -11,11 +11,12 @@
 
   // 默认值统一来自 shared.js（manifest 里先于本脚本注入），避免两份 DEFAULTS 漂移
   var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
-  var SCRIPT_VERSION = '1.15.1';
+  var SCRIPT_VERSION = '1.15.2';
   var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
+    schemaVersion: 2,
     autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
     useAI: true, batchAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
-    autoSubmitInlineQuiz: true, autoSubmitPage: true, submitGap: 3
+    autoSubmitInlineQuiz: true, autoSubmitPage: false, submitGap: 3
   };
   var migrateSettings = SHARED ? SHARED.migrate : function (s) { return Object.assign({}, DEFAULTS, s || {}); };
 
@@ -1870,7 +1871,7 @@
           } else {
             st.phase = 'selected';
             state.lastAction = '已选好答案（' + fromLabel(entry.from) + '）：' + stem.slice(0, 20) +
-              (settings.autoSubmitPage ? '，等待整页提交' : '，题目外提交通道未自动点击');
+              (settings.autoSubmitPage ? '，等待整页提交' : '，已保留供你检查后手动提交');
           }
           return true;
         });
