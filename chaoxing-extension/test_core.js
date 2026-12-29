@@ -30,7 +30,7 @@ global.HTMLTextAreaElement = class {};
 
 const mod = require('./content.js');
 const {
-  norm, stripOptionPrefix, buildPrompt, parseModelAnswer,
+  norm, stripOptionPrefix, buildPrompt, buildBatchPrompt, parseModelAnswer, parseBatchAnswer,
   resolveIndexes, indexesFromAnswer, lookupBank, letterAt, cleanStem, validStem
 } = mod;
 const bank = require('./question_bank.json');
@@ -109,6 +109,27 @@ check('去前缀 A、文本', stripOptionPrefix('A、1840年').text === '1840年
 check('题库精确匹配', lookupBank('HTTP 的默认端口是多少？', bank).answer === '80');
 check('题库近似匹配', !!lookupBank('以下哪些属于常见编程语言', bank));
 check('题库无匹配返回 null', lookupBank('量子纠缠的数学描述', bank) === null);
+
+/* --- v1.10.0：公式/图片短题干有效性 + 批量提示词与解析 --- */
+check('题干有效：短数学公式', validStem('求 $2+3$ ？') === true);
+check('题干有效：题图占位', validStem('见图 [图片:fig1.png]') === true);
+check('题干有效：算式符号', validStem('求 2+3=?') === true);
+
+const batchPrompt = buildBatchPrompt([
+  { stem: '中国的首都是？', options: ['北京', '上海'], bad: ['B'] },
+  { stem: '常见编程语言有？', options: ['Python', 'PS', 'Java'], bad: [] }
+]);
+check('批量提示词含编号题干与错误排除',
+  batchPrompt.includes('[Q1]') && batchPrompt.includes('[Q2]') && batchPrompt.includes('已排除的错误答案：B'));
+
+const b1 = parseBatchAnswer('```json\n{"answers":{"Q1":"A","Q2":["A","C"]}}\n```', 2);
+check('批量解析标准 answers 对象及数组值', b1[0] === 'A' && b1[1] === 'A,C');
+const b2 = parseBatchAnswer('{"1":"Ｂ","2":"A, C"}', 2);
+check('批量解析数字键与全角字母', b2[0] === 'B' && b2[1] === 'A,C');
+const b3 = parseBatchAnswer('["A","B,D"]', 2);
+check('批量解析等长数组输出', b3[0] === 'A' && b3[1] === 'B,D');
+const bSingle = parseBatchAnswer('{"answer":"A"}', 2);
+check('单题响应不会误判为多题批量结果', Object.keys(bSingle).length === 0);
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -214,6 +214,14 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_merge(args: argparse.Namespace) -> int:
+    bank = merge_bank([Path(x) for x in args.files])
+    out_path = Path(args.output)
+    save_records(out_path, bank)
+    print(f"已合并 {len(args.files)} 个题库文件，去重后共 {len(bank)} 题 → {out_path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="学习通题库本地检索与错题复习工具")
     sub = p.add_subparsers(dest="command", required=True)
@@ -231,6 +239,10 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("stats", parents=[common], help="查看题库统计")
     t.add_argument("--wrong-file", default=str(DEFAULT_WRONG))
     t.set_defaults(func=cmd_stats)
+    m = sub.add_parser("merge", help="合并去重多个导出题库 JSON/CSV 到目标文件")
+    m.add_argument("-o", "--output", required=True, help="合并输出 JSON 路径")
+    m.add_argument("files", nargs="+", help="待合并的 JSON 或 CSV 题库文件")
+    m.set_defaults(func=cmd_merge)
     return p
 
 

@@ -21,6 +21,8 @@ __pycache__/
 
 # ---- 运行期数据（可能含个人作答记录）----
 wrong_answers.json
+chaoxing_question_bank_*.json
+*.snapshot.html
 *.log
 
 # ---- 本工具的项目数据（含本地记忆，不随代码公开）----

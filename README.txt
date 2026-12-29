@@ -15,6 +15,8 @@
    python study_helper.py quiz question_bank.example.json --wrong-only
 5. 查看统计：
    python study_helper.py stats question_bank.example.json
+6. 合并浏览器扩展导出的缓存题库（去重写入目标文件）：
+   python study_helper.py merge -o chaoxing-extension/question_bank.json chaoxing-extension/question_bank.json chaoxing_question_bank_20261227.json
 
 CSV 也支持，表头可用：question,answer,options,type,explanation。
 options 多个选项用 |、分号或换行分隔。选择题答案可填写 A、B、A,C，也可直接输入选项文本；程序会统一处理中英文标点。

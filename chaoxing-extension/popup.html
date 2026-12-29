@@ -108,8 +108,9 @@
     <label><input type="checkbox" id="autoNext"> 自动下一节（视频结束 / 提交后 / 跳过"任务点未完成"弹窗）</label>
     <label><input type="checkbox" id="autoAnswer"> 出现题目自动作答</label>
     <label><input type="checkbox" id="useAI"> 用大模型答题（推荐）</label>
+    <label><input type="checkbox" id="batchAI"> 同页客观题合并请求（防 429 限流，提速）</label>
     <label><input type="checkbox" id="useBank"> 大模型失败时用本地题库兜底</label>
-    <label><input type="checkbox" id="fillInputs"> 填空题自动填写</label>
+    <label><input type="checkbox" id="fillInputs"> 填空、简答及论述题自动填写</label>
     <label><input type="checkbox" id="skipDialog"> 自动处理页面弹窗（提示框 / 提交确认）</label>
     <label class="inline">答错重试次数
       <select id="retry">
@@ -120,7 +121,8 @@
         <option value="4">4</option>
       </select>
     </label>
-    <label><input type="checkbox" id="autoSubmitPage"> 全部答完后自动点整页提交</label>
+    <label><input type="checkbox" id="autoSubmitInlineQuiz"> 视频随堂弹题自动提交（防视频卡住）</label>
+    <label><input type="checkbox" id="autoSubmitPage"> 章节测验/作业全部答完后自动提交</label>
     <label class="inline">提交后等待（再点下一节）
       <select id="submitGap">
         <option value="0">0 秒</option>
@@ -134,16 +136,53 @@
   </section>
 
   <section class="block">
+    <h2>题库与答题缓存</h2>
+    <p class="hint" id="cacheInfo">已缓存题目：读取中…</p>
+    <div class="row" style="margin-top: 8px;">
+      <button id="btnExportCache">导出题库 JSON</button>
+      <button id="btnClearCache">清空缓存</button>
+    </div>
+    <p class="hint">导出格式兼容 <code>study_helper.py</code> 检索、刷题与本地题库合并。</p>
+  </section>
+
+  <section class="block">
     <h2>诊断</h2>
     <p class="hint">识别异常时点这里，可看到每题解析出的题干、选项与选中态。</p>
-    <button id="btnDump" class="ghost">诊断题目</button>
+    <div class="row">
+      <button id="btnDump" class="ghost">诊断题目</button>
+      <button id="btnSnapshot" class="ghost">导出脱敏快照</button>
+    </div>
     <textarea id="dumpBox" readonly placeholder="点击上方按钮后在此显示解析详情"></textarea>
   </section>
 
   <section class="block status">
-    <h2>状态</h2>
+    <div class="status-head">
+      <h2>状态</h2>
+      <span id="liveIndicator" class="live-indicator" title="弹窗打开时每 1.5 秒自动刷新">● 实时</span>
+    </div>
+    <div class="badges" id="statusBadges">
+      <span class="badge" id="verBadge">版本：-</span>
+      <span class="badge" id="speedBadge">倍速：-</span>
+      <span class="badge" id="quizBadge">题目：0</span>
+    </div>
+    <div class="progress-wrap" id="videoBarWrap" hidden>
+      <div class="progress-meta">
+        <span>播放进度</span>
+        <span id="videoBarLabel">0%</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="videoBarFill"></div></div>
+    </div>
+    <div class="progress-wrap" id="quizBarWrap" hidden>
+      <div class="progress-meta">
+        <span>答题进度</span>
+        <span id="quizBarLabel">0/0</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill quiz" id="quizBarFill"></div></div>
+    </div>
+    <div class="error-banner" id="errorBanner" hidden></div>
     <div id="status">读取中…</div>
     <button id="btnRefresh" class="ghost">刷新状态</button>
+    <button id="btnRefreshPage" class="ghost">更新页面脚本（刷新课程页）</button>
   </section>
 
   <script src="shared.js"></script>

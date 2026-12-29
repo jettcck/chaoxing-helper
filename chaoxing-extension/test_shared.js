@@ -2,7 +2,7 @@
 'use strict';
 
 const shared = require('./shared.js');
-const { DEFAULTS, migrate, MIGRATIONS } = shared;
+const { DEFAULTS, migrate, MIGRATIONS, exportBank, cacheStats } = shared;
 
 let pass = 0, fail = 0;
 function check(name, cond, extra) {
@@ -15,6 +15,8 @@ check('默认 submitGap 为 3', DEFAULTS.submitGap === 3, DEFAULTS.submitGap);
 check('默认 autoSubmitPage 开启', DEFAULTS.autoSubmitPage === true);
 check('默认 autoNext 开启', DEFAULTS.autoNext === true);
 check('默认 useAI 开启', DEFAULTS.useAI === true);
+check('默认 batchAI 开启', DEFAULTS.batchAI === true);
+check('默认 autoSubmitInlineQuiz 开启', DEFAULTS.autoSubmitInlineQuiz === true);
 
 /* 2. 迁移：旧默认 6 → 新默认 3 */
 check('迁移表里记录了 submitGap 6→3',
@@ -56,11 +58,32 @@ const mf = JSON.parse(fs.readFileSync(path.join(__dirname, 'manifest.json'), 'ut
 const cs = (mf.content_scripts && mf.content_scripts[0] && mf.content_scripts[0].js) || [];
 check('manifest 先注入 shared.js 再注入 content.js',
   cs[0] === 'shared.js' && cs.indexOf('content.js') === cs.length - 1, cs);
+check('manifest host_permissions 不再声明全网 https://*/*',
+  Array.isArray(mf.host_permissions) && mf.host_permissions.indexOf('https://*/*') === -1, mf.host_permissions);
+check('manifest 通过 optional_host_permissions 按需请求自定义接口域名',
+  Array.isArray(mf.optional_host_permissions) && mf.optional_host_permissions.indexOf('https://*/*') !== -1,
+  mf.optional_host_permissions);
 
 const html = fs.readFileSync(path.join(__dirname, 'popup.html'), 'utf8');
 const iShared = html.indexOf('shared.js');
 const iPopup = html.indexOf('popup.js');
 check('popup.html 先加载 shared.js', iShared !== -1 && iPopup !== -1 && iShared < iPopup, [iShared, iPopup]);
+
+/* 7. v1.10.0：缓存转标准题库（兼容 study_helper.py） */
+const sampleCache = {
+  q1: { question: '【单选题】HTTP 默认端口？', answer: 'B', options: ['21', '80'], type: '单选题', verified: false, updatedAt: 100, bad: [] },
+  q2: { question: '【填空题】依次填写两项。', answer: ['甲', '乙'], type: '填空题', verified: true, updatedAt: 50, bad: [] },
+  qStale: { question: '【单选题】已判错的旧缓存', answer: 'A', options: ['错', '对'], type: '单选题', bad: ['A'], updatedAt: 200 },
+  qLegacy: { answer: 'C', bad: [] }
+};
+const exported = exportBank(sampleCache);
+const stats = cacheStats(sampleCache);
+check('cacheStats 统计总缓存与可导出有效题数', stats.total === 4 && stats.exportable === 2, stats);
+check('exportBank 过滤无题干旧缓存与已判错记录', exported.length === 2, exported);
+check('已验证正确题目排在前面且多空用分号拼接',
+  exported[0].answer === '甲；乙' && exported[0].source === 'chaoxing-cache-verified', exported[0]);
+check('选择题保留 options 与 type 字段',
+  exported[1].answer === 'B' && Array.isArray(exported[1].options) && exported[1].options[1] === '80', exported[1]);
 
 console.log('\n结果：' + pass + ' 通过，' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

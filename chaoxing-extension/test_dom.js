@@ -204,8 +204,8 @@ function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
   /* 4. 选中态识别（学习通 cur 挂在祖先 li 上） */
   check('初始未选中', mod.selectedState(opts1[0]) === false);
 
-  /* 5. 一键答题全流程：4 道题（单/多/判断/填空）各一次模型调用 */
-  mod.__setSettings({ autoAnswer: false, autoPlay: false, skipDialog: false, mute: false, speed: 1, useAI: true, useBank: false, retry: 0, fillInputs: true, autoSubmitPage: false });
+  /* 5. 一键答题全流程（逐题模式 batchAI=false）：4 道题（单/多/判断/填空）各一次模型调用 */
+  mod.__setSettings({ autoAnswer: false, autoPlay: false, skipDialog: false, mute: false, speed: 1, useAI: true, batchAI: false, useBank: false, retry: 0, fillInputs: true, autoSubmitPage: false });
   const r1 = await mod.answerQuiz(true);
   check('answerQuiz 返回成功', r1 && r1.ok === true, r1);
 
@@ -453,6 +453,179 @@ function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
   check('17.3 终态后 needsWork 为 false（不再空转）', mod.needsWork() === false, mod.needsWork());
 
   quiz.remove();
+
+  /* 18. v1.10.0：公式/图片题干与选项语义提取 + 同页多题批量请求与单题降级 + 缓存题库导出 */
+  const origSend = global.chrome.runtime.sendMessage;
+  const batchPayloads = [];
+  let partialMode = false;
+  global.chrome.runtime.sendMessage = function (msg, cb) {
+    if (msg && msg.type === 'LLM_CHAT') {
+      batchPayloads.push(msg);
+      const text = msg.messages && msg.messages[1] ? msg.messages[1].content : '';
+      if (text.indexOf('[Q1]') !== -1 && text.indexOf('[Q2]') !== -1) {
+        if (partialMode) {
+          // 模拟模型漏答 Q2，验证 Q2 自动降级为单题请求
+          cb({ ok: true, answer: '{"answers":{"Q1":"B"}}', model: 'stub' });
+        } else {
+          cb({ ok: true, answer: '{"answers":{"Q1":"B","Q2":"A,C","Q3":"A"}}', model: 'stub' });
+        }
+        return;
+      }
+      cb({ ok: true, answer: '{"answer":"B"}', model: 'stub' });
+      return;
+    }
+    if (cb) cb({ ok: true });
+  };
+
+  // 清空页面原有题目，搭建含 KaTeX、MathJax、公式图片及纯图片选项的 3 道选择题
+  Array.prototype.slice.call(document.querySelectorAll('.TiMu')).forEach((el) => el.remove());
+  win.history.pushState({}, '', '/mycourse/studentwork?courseId=1&workId=2026');
+  mod.checkChapterChange();
+  mod.__setCache({});
+
+  const mathWrap = document.createElement('div');
+  mathWrap.innerHTML =
+    '<div class="TiMu" id="mq1">' +
+      '<div class="Zy_TItle"><div class="fl">1【单选题】计算积分 ' +
+        '<span class="katex"><span class="katex-mathml"><math><semantics><annotation encoding="application/x-tex">\\int_0^1 2x dx</annotation></semantics></math></span><span class="katex-html">∫012xdx重复乱码</span></span> 的值：</div></div>' +
+      '<ul class="Zy_ulTop">' +
+        '<li data="A"><a href="javascript:void(0);"><i class="fl">A</i><div class="fl"><img data-latex="\\frac{1}{2}" src="https://mooc1.chaoxing.com/f1.png"></div></a><input type="radio" name="mq1" value="A" style="display:none"></li>' +
+        '<li data="B"><a href="javascript:void(0);"><i class="fl">B</i><div class="fl"><img src="https://mooc1.chaoxing.com/formula?tex=1"></div></a><input type="radio" name="mq1" value="B" style="display:none"></li>' +
+      '</ul>' +
+    '</div>' +
+    '<div class="TiMu" id="mq2">' +
+      '<div class="Zy_TItle"><div class="fl">2【多选题】满足 <span class="MathJax">x2=1</span><script type="math/tex">x^2 = 1</script> 的实数有：</div></div>' +
+      '<ul class="Zy_ulTop">' +
+        '<li data="A"><a href="javascript:void(0);"><i class="fl">A</i><div class="fl">$1$</div></a><input type="checkbox" name="mq2" value="A" style="display:none"></li>' +
+        '<li data="B"><a href="javascript:void(0);"><i class="fl">B</i><div class="fl">$2$</div></a><input type="checkbox" name="mq2" value="B" style="display:none"></li>' +
+        '<li data="C"><a href="javascript:void(0);"><i class="fl">C</i><div class="fl">$-1$</div></a><input type="checkbox" name="mq2" value="C" style="display:none"></li>' +
+      '</ul>' +
+    '</div>' +
+    '<div class="TiMu" id="mq3">' +
+      '<div class="Zy_TItle"><div class="fl">3【单选题】下图电路对应的等效图是 <img src="https://p.ananas.chaoxing.com/star3/origin/circuit_main.png"></div></div>' +
+      '<ul class="Zy_ulTop">' +
+        '<li data="A"><a href="javascript:void(0);"><i class="fl">A</i><div class="fl"><img src="https://p.ananas.chaoxing.com/star3/origin/opt_a.png"></div></a><input type="radio" name="mq3" value="A" style="display:none"></li>' +
+        '<li data="B"><a href="javascript:void(0);"><i class="fl">B</i><div class="fl"><img src="https://p.ananas.chaoxing.com/star3/origin/opt_b.png"></div></a><input type="radio" name="mq3" value="B" style="display:none"></li>' +
+      '</ul>' +
+    '</div>';
+  document.body.appendChild(mathWrap);
+
+  const mq1 = document.getElementById('mq1');
+  const mq2 = document.getElementById('mq2');
+  const mq3 = document.getElementById('mq3');
+  const mOpts1 = mod.collectOptions(mq1);
+  const mStem1 = mod.getStem(mq1, mOpts1);
+  check('18.1 KaTeX 题干提取 LaTeX 且剔除视觉重复字符',
+    mStem1.includes('$\\int_0^1 2x dx$') && !mStem1.includes('重复乱码'), mStem1);
+  check('18.2 公式图片选项（data-latex 与 URL tex）完整识别',
+    mOpts1.length === 2 && mOpts1[0].text === '$\\frac{1}{2}$' && mOpts1[1].text === '$1$', mOpts1.map((o) => o.text));
+
+  const mStem2 = mod.getStem(mq2, mod.collectOptions(mq2));
+  check('18.3 MathJax v2 script 提取公式并清除预览节点',
+    mStem2.includes('$x^2 = 1$') && !mStem2.includes('x2=1'), mStem2);
+
+  const mOpts3 = mod.collectOptions(mq3);
+  const mImgs3 = mod.collectImageUrls(mq3);
+  check('18.4 纯图片选项可识别并生成区分占位标签',
+    mOpts3.length === 2 && mOpts3[0].text === '[图片:opt_a.png]' && mOpts3[1].text === '[图片:opt_b.png]', mOpts3.map((o) => o.text));
+  check('18.5 提取未转 LaTeX 的真实题图 URL（排除已转公式图）',
+    mImgs3.length === 3 && mod.collectImageUrls(mq1).length === 0, mImgs3);
+
+  // 开启默认 batchAI=true：3 道选择题应合并为 1 次 AI 请求全部完成！
+  mod.__setSettings({ autoAnswer: false, autoPlay: false, skipDialog: false, mute: false, speed: 1, useAI: true, batchAI: true, useBank: false, retry: 0, fillInputs: true, autoSubmitPage: false });
+  await mod.answerQuiz(true);
+  check('18.6 批量模式下 3 道选择题仅发起 1 次 AI 请求', batchPayloads.length === 1, batchPayloads.length);
+  check('18.7 批量答案正确勾选 Q1=B 与 Q3=A',
+    mq1.querySelector('li[data="B"] input').checked === true &&
+    mq3.querySelector('li[data="A"] input').checked === true);
+
+  // 验证作答后缓存记录了完整元数据，可直接导出给 study_helper.py
+  const sharedMod = require('./shared.js');
+  const exportedBank = sharedMod.exportBank(mod.__getCache());
+  check('18.8 答题缓存可直接导出包含题干/选项/题型的题库',
+    exportedBank.length === 3 && exportedBank.some((x) => x.type === '多选题' && x.answer === 'A,C' && x.options.length === 3),
+    exportedBank);
+
+  // 验证批量部分缺漏时自动回退单题请求，且单题带题图时向后台传 images
+  win.history.pushState({}, '', '/mycourse/studentwork?courseId=1&workId=2027');
+  mod.checkChapterChange();
+  mod.__setCache({});
+  mq2.remove();
+  Array.prototype.forEach.call(document.querySelectorAll('li.cur'), (li) => li.classList.remove('cur'));
+  Array.prototype.forEach.call(document.querySelectorAll('input[type="radio"]'), (r) => { r.checked = false; });
+  batchPayloads.length = 0;
+  partialMode = true;
+  await mod.answerQuiz(true);
+  check('18.9 批量漏答 Q2 时自动回退补发 1 次单题请求（1 批 + 1 单 = 2 次）',
+    batchPayloads.length === 2, batchPayloads.length);
+  check('18.10 降级单题请求针对含图题自动附带 images 列表',
+    Array.isArray(batchPayloads[1].images) && batchPayloads[1].images.length === 3, batchPayloads[1].images);
+  check('18.11 降级补问后 Q2(mq3) 仍成功勾选 B',
+    mq3.querySelector('li[data="B"] input').checked === true);
+
+  mathWrap.remove();
+
+  /* 19. v1.11.0：拆分随堂弹题与章节作业自动提交开关 */
+  win.history.pushState({}, '', '/mycourse/studentwork?courseId=1&workId=2028');
+  mod.checkChapterChange();
+  mod.__setCache({});
+  let inlineSubmits = 0;
+  let chapterLocalSubmits = 0;
+  const splitWrap = document.createElement('div');
+  splitWrap.innerHTML =
+    '<div class="ans-videoquiz" id="vq1">' +
+      '<div class="Zy_TItle"><div class="fl">1【单选题】随堂测试：下列正确的是？</div></div>' +
+      '<ul class="Zy_ulTop">' +
+        '<li data="A"><a href="javascript:void(0);"><i class="fl">A</i><div class="fl">选项甲</div></a><input type="radio" name="vq1" value="A" style="display:none"></li>' +
+        '<li data="B"><a href="javascript:void(0);"><i class="fl">B</i><div class="fl">选项乙</div></a><input type="radio" name="vq1" value="B" style="display:none"></li>' +
+      '</ul>' +
+      '<button id="vqSubmit">提交</button>' +
+    '</div>' +
+    '<div class="TiMu" id="cw1">' +
+      '<div class="Zy_TItle"><div class="fl">2【单选题】章节作业：下列正确的是？</div></div>' +
+      '<ul class="Zy_ulTop">' +
+        '<li data="A"><a href="javascript:void(0);"><i class="fl">A</i><div class="fl">选项丙</div></a><input type="radio" name="cw1" value="A" style="display:none"></li>' +
+        '<li data="B"><a href="javascript:void(0);"><i class="fl">B</i><div class="fl">选项丁</div></a><input type="radio" name="cw1" value="B" style="display:none"></li>' +
+      '</ul>' +
+      '<button id="cwSubmit">提交</button>' +
+    '</div>';
+  document.body.appendChild(splitWrap);
+  document.getElementById('vqSubmit').addEventListener('click', () => { inlineSubmits += 1; });
+  document.getElementById('cwSubmit').addEventListener('click', () => { chapterLocalSubmits += 1; });
+  check('19.1 正确识别随堂弹题与章节作业容器',
+    mod.isInlineQuiz(document.getElementById('vq1')) === true &&
+    mod.isInlineQuiz(document.getElementById('cw1')) === false);
+  mod.__setSettings({
+    autoAnswer: false, autoPlay: false, skipDialog: false, mute: false, speed: 1,
+    useAI: true, batchAI: false, useBank: false, retry: 0, fillInputs: true,
+    autoSubmitInlineQuiz: true, autoSubmitPage: false
+  });
+  global.chrome.runtime.sendMessage = function (msg, cb) {
+    if (msg && msg.type === 'LLM_CHAT') cb({ ok: true, answer: '{"answer":"A"}', model: 'stub' });
+    else if (cb) cb({ ok: true });
+  };
+  await mod.answerQuiz(true);
+  check('19.2 开启随堂自动提交、关闭章节自动提交时仅提交随堂题',
+    inlineSubmits === 1 && chapterLocalSubmits === 0, { inlineSubmits, chapterLocalSubmits });
+  splitWrap.remove();
+  global.chrome.runtime.sendMessage = origSend;
+
+  /* 20. v1.13.0：脱敏 DOM 快照导出 */
+  const sensitive = document.createElement('div');
+  sensitive.className = 'TiMu';
+  sensitive.setAttribute('data-user-id', '202612345678');
+  sensitive.innerHTML =
+    '<script>window.secret="abc"</script>' +
+    '<div class="Zy_TItle">联系 test@example.com 或 13800138000 查看题目</div>' +
+    '<input type="text" value="敏感作答内容" onclick="evil()">' +
+    '<a href="https://mooc1.chaoxing.com/page?token=secret123">链接</a>';
+  document.body.appendChild(sensitive);
+  const snap = mod.exportDomSnapshot();
+  check('20.1 快照移除 script / onclick / data-user-* 与输入值',
+    !/<script/i.test(snap) && !/onclick=/i.test(snap) && !/data-user-id/i.test(snap) && !/敏感作答内容/.test(snap), snap.slice(0, 300));
+  check('20.2 快照脱敏邮箱、手机号与 URL 查询参数',
+    snap.includes('[email]') && snap.includes('[phone]') && !snap.includes('token=secret123'), snap.slice(0, 300));
+  sensitive.remove();
 
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exit(fail ? 1 : 0);

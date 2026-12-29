@@ -11,10 +11,12 @@
     autoNext: true,
     autoAnswer: true,
     useAI: true,
+    batchAI: true,
     useBank: false,
     retry: 2,
     skipDialog: true,
     fillInputs: true,
+    autoSubmitInlineQuiz: true,
     autoSubmitPage: true,
     submitGap: 3   // 点"提交"后至少等 N 秒再点"下一节"，避免平台还没记上"已完成"就翻页
   };
@@ -42,7 +44,55 @@
     return s;
   }
 
-  var api = { DEFAULTS: DEFAULTS, MIGRATIONS: MIGRATIONS, migrate: migrate };
+  function sameAnswerLetters(a, b) {
+    var x = String(a == null ? '' : a).toUpperCase().match(/[A-Z]/g) || [];
+    var y = String(b == null ? '' : b).toUpperCase().match(/[A-Z]/g) || [];
+    if (!x.length || x.length !== y.length) return false;
+    return x.every(function (l) { return y.indexOf(l) !== -1; });
+  }
+
+  /** 将扩展本地答题缓存转换为 study_helper.py / question_bank.json 标准题库数组。
+      自动过滤无原始题干、空答案或已被判错（stale）的记录。 */
+  function exportBank(cacheObj) {
+    var src = cacheObj || {};
+    var entries = [];
+    Object.keys(src).forEach(function (k) {
+      var e = src[k];
+      if (!e || e.answer == null) return;
+      var question = String(e.question || '').trim();
+      if (!question) return;
+      var ansText = Array.isArray(e.answer)
+        ? e.answer.map(function (x) { return String(x == null ? '' : x).trim(); }).filter(Boolean).join('；')
+        : String(e.answer).trim();
+      if (!ansText) return;
+      var bad = Array.isArray(e.bad) ? e.bad : [];
+      if (bad.some(function (b) { return sameAnswerLetters(b, ansText) || String(b).trim() === ansText; })) return;
+      var item = {
+        question: question,
+        answer: ansText
+      };
+      if (Array.isArray(e.options) && e.options.length) {
+        item.options = e.options.map(function (o) { return String(o == null ? '' : o).trim(); }).filter(Boolean);
+      }
+      if (e.type) item.type = String(e.type).trim();
+      item.source = e.verified ? 'chaoxing-cache-verified' : 'chaoxing-cache';
+      entries.push({ item: item, ts: Number(e.updatedAt) || 0, verified: !!e.verified });
+    });
+    entries.sort(function (a, b) {
+      if (a.verified !== b.verified) return a.verified ? -1 : 1;
+      return b.ts - a.ts;
+    });
+    return entries.map(function (x) { return x.item; });
+  }
+
+  function cacheStats(cacheObj) {
+    var src = cacheObj || {};
+    var total = Object.keys(src).filter(function (k) { return src[k] && src[k].answer != null && String(src[k].answer).trim() !== ''; }).length;
+    var exportable = exportBank(src).length;
+    return { total: total, exportable: exportable };
+  }
+
+  var api = { DEFAULTS: DEFAULTS, MIGRATIONS: MIGRATIONS, migrate: migrate, exportBank: exportBank, cacheStats: cacheStats };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   try { if (root) root.CX_DEFAULTS = api; } catch (e) { /* ignore */ }

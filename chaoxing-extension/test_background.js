@@ -7,8 +7,10 @@ let storedConfig = {};
 let fetchLog = [];
 let fetchImpl = null;
 let frameResponders = {};   // frameId -> (msg) => resp | null
+let frameInventory = null;
 let broadcastLog = [];
 let frameSendLog = [];
+const NO_RESPONSE = Symbol('no response');
 
 global.chrome = {
   runtime: {
@@ -23,6 +25,7 @@ global.chrome = {
         frameSendLog.push({ tabId: tabId, frameId: opts.frameId, msg: msg });
         const fn = frameResponders[opts.frameId];
         const resp = fn ? fn(msg) : null;
+        if (resp === NO_RESPONSE) return;
         setTimeout(function () { if (cb) cb(resp || undefined); }, 0);
         return;
       }
@@ -33,7 +36,7 @@ global.chrome = {
   webNavigation: {
     getAllFrames(opts, cb) {
       setTimeout(function () {
-        cb(Object.keys(frameResponders).map(function (k) { return { frameId: parseInt(k, 10) }; }));
+        cb(frameInventory || Object.keys(frameResponders).map(function (k) { return { frameId: parseInt(k, 10) }; }));
       }, 0);
     }
   },
@@ -157,15 +160,14 @@ function check(name, cond, extra) {
   r = await respond({ type: 'DUMP_TAB', tabId: 1 });
   check('无题目时不崩溃', r.ok === true, r);
 
-  /* 11. GOTO_NEXT：子 frame 提交后，后台转发 NEXT_CHAPTER 给"其它" frame（排除请求方） */
+  /* 11. 无入口时返回真实失败，依次查找其它帧并排除请求方 */
   broadcastLog = [];
   frameSendLog = [];
   frameResponders = { 0: () => null, 3: () => null, 7: () => null };
 
   // 请求方 frameId=3 → 只应转发给 0 和 7
   r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 7 }, frameId: 3 });
-  check('GOTO_NEXT 返回成功', r.ok === true, r);
-  await new Promise((res) => setTimeout(res, 20));   // forwardNextToOthers 走 getAllFrames 异步回调
+  check('其它帧均无入口时返回失败', r.ok === false && r.advanced === false, r);
 
   const fwd = frameSendLog.filter((x) => x.msg.type === 'ACTION' && x.msg.action === 'NEXT_CHAPTER');
   check('GOTO_NEXT 转发给其它 frame', fwd.length === 2, fwd.map((x) => x.frameId));
@@ -173,8 +175,158 @@ function check(name, cond, extra) {
   check('GOTO_NEXT 覆盖 frameId 0 与 7', [0, 7].every((id) => fwd.some((x) => x.frameId === id)), fwd.map((x) => x.frameId));
   check('GOTO_NEXT 不再整 tab 广播（避免重复点击）', broadcastLog.length === 0, broadcastLog.length);
 
+  /* 12. 顶层没有入口，第二帧成功；后续帧不能再点 */
+  frameSendLog = [];
+  frameResponders = { 0: () => ({ ok: false }), 3: () => ({ ok: true }), 7: () => ({ ok: true }), 9: () => ({ ok: true }) };
+  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 8 }, frameId: 3 });
+  check('跨帧成功返回点击确认与目标 frameId', r.ok === true && r.advanced === true && r.frameId === 7, r);
+  check('跨帧依次尝试，成功后停止', frameSendLog.map((x) => x.frameId).join(',') === '0,7', frameSendLog);
+
+  /* 13. 顶层有入口：即使其它帧也有入口，只点顶层一次 */
+  frameSendLog = [];
+  frameResponders = { 0: () => ({ ok: true }), 3: () => ({ ok: true }), 7: () => ({ ok: true }) };
+  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 9 }, frameId: 3 });
+  check('优先由顶层 frame 完成翻页', r.advanced === true && r.frameId === 0, r);
+  check('顶层成功后不再触发其它帧', frameSendLog.length === 1 && frameSendLog[0].frameId === 0, frameSendLog);
+
+  /* 14. 两个子帧同时请求，只执行一次跨帧查找 */
+  frameSendLog = [];
+  const simultaneous = await Promise.all([
+    respond({ type: 'GOTO_NEXT' }, { tab: { id: 10 }, frameId: 3 }),
+    respond({ type: 'GOTO_NEXT' }, { tab: { id: 10 }, frameId: 7 })
+  ]);
+  check('并发请求共用一次翻页', frameSendLog.length === 1, frameSendLog);
+  check('并发请求都收到同一次确认', simultaneous.every((x) => x.advanced === true && x.frameId === 0), simultaneous);
+  frameSendLog = [];
+  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 10 }, frameId: 7 });
+  check('成功后的冷却期不再点击', r.cooldown === true && r.advanced === false && frameSendLog.length === 0, r);
+
+  /* 15. 无响应时停止后续点击，超时不会永久占用查找锁 */
+  frameSendLog = [];
+  frameResponders = { 0: () => NO_RESPONSE, 3: () => ({ ok: true }), 7: () => ({ ok: true }) };
+  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 11 }, frameId: 3 });
+  check('无响应可结束并报告超时', r.ok === false && r.error === '翻页响应超时', r);
+  check('超时后不再点击其它帧', frameSendLog.length === 1, frameSendLog);
+  frameResponders[0] = () => ({ ok: true });
+  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 11 }, frameId: 3 });
+  check('超时后查找锁已释放，允许重试', r.advanced === true, r);
+
+  /* 16. getAllFrames 不可用时仍可逐帧查找，排除请求方 */
+  const getAllFrames = chrome.webNavigation.getAllFrames;
+  chrome.webNavigation.getAllFrames = undefined;
+  frameSendLog = [];
+  frameResponders = { 0: () => ({ ok: false }), 1: () => ({ ok: true }) };
+  r = await respond({ type: 'GOTO_NEXT' }, { tab: { id: 12 }, frameId: 3 });
+  check('帧枚举缺失时使用兜底查找', r.advanced === true && r.frameId === 1, r);
+  chrome.webNavigation.getAllFrames = getAllFrames;
+
   r = await respond({ type: 'GOTO_NEXT' }, {});
   check('无 tabId 时返回失败', r.ok === false, r);
+
+  /* 17. 跨域资料只检查符合 URL、父页和后代关系的帧。 */
+  const courseURL = 'https://mooc1.chaoxing.com/mycourse/studentstudy?chapterId=1';
+  const cardsURL = 'https://mooc1.chaoxing.com/knowledge/cards';
+  const readerURL = 'https://mooc2.chaoxing.com/ananas/modules/read/index.html';
+  frameInventory = [
+    { frameId: 0, parentFrameId: -1, url: courseURL },
+    { frameId: 3, parentFrameId: 0, url: cardsURL },
+    { frameId: 7, parentFrameId: 3, url: readerURL },
+    { frameId: 9, parentFrameId: 0, url: readerURL }
+  ];
+  frameResponders = {
+    7: () => ({ ok: true, content: { reason: '', kind: 'reading', signature: 'read-1', ready: true } }),
+    9: () => ({ ok: true, content: { reason: '', kind: 'reading', signature: 'unrelated', ready: true } })
+  };
+  frameSendLog = []; broadcastLog = [];
+  r = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, { tab: { id: 20 }, frameId: 0 });
+  check('资料帧定向检查返回阅读状态', r.ok === true && r.content.kind === 'reading' && r.content.ready === true, r);
+  check('资料检查只发给匹配父页的帧，不点下一节', frameSendLog.length === 1 && frameSendLog[0].frameId === 7 && frameSendLog[0].msg.action === 'INSPECT_CONTENT' && broadcastLog.length === 0, frameSendLog);
+  frameResponders[7] = () => ({ ok: true, content: { reason: '', kind: 'document', identity: 'document-1', signature: 'page-1', documentMode: true, ready: false } });
+  const beforePages = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, { tab: { id: 20 }, frameId: 0 });
+  frameResponders[7] = () => ({ ok: true, content: { reason: '', kind: 'document', identity: 'document-1', signature: 'page-2', documentMode: true, ready: false } });
+  const afterPages = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, { tab: { id: 20 }, frameId: 0 });
+  check('跨域文档新增页保留稳定文档身份并更新内容指纹', beforePages.content.identity === afterPages.content.identity && beforePages.content.signature !== afterPages.content.signature && afterPages.content.documentMode === true, afterPages);
+  frameResponders[7] = () => ({ ok: true, content: { reason: '', kind: 'reading', signature: 'read-1', ready: true } });
+  frameSendLog = [];
+  r = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: courseURL }, { tab: { id: 20 }, frameId: 3 });
+  check('资料检查不操作请求帧的兄弟帧', r.ok === false && frameSendLog.length === 0, r);
+
+  /* 同地址的多个资料帧必须全部就绪，不能取第一份响应就放行。 */
+  frameInventory.push({ frameId: 12, parentFrameId: 3, url: readerURL });
+  frameResponders[12] = () => ({ ok: true, content: { reason: '等待题目完成', ready: false } });
+  r = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, { tab: { id: 20 }, frameId: 0 });
+  check('多个同址资料帧保留未完成任务状态', r.ok === true && r.content.ready === false && r.content.reason === '等待题目完成', r);
+  frameResponders[12] = () => null;
+  r = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, { tab: { id: 20 }, frameId: 0 });
+  check('资料脚本缺失不会按空章节放行', r.ok === false && r.error === '资料帧脚本未响应', r);
+  frameInventory.pop();
+  frameResponders[7] = () => NO_RESPONSE;
+  r = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, { tab: { id: 20 }, frameId: 0 });
+  check('资料帧检查无响应时超时结束', r.ok === false && r.error === '资料帧检查超时', r);
+  chrome.webNavigation.getAllFrames = undefined;
+  r = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, { tab: { id: 20 }, frameId: 0 });
+  check('资料帧枚举缺失时不盲目广播浏览操作', r.ok === false && r.error === '资料帧枚举不可用', r);
+  chrome.webNavigation.getAllFrames = getAllFrames;
+  r = await respond({ type: 'GET_FRAME_CONTENT', url: readerURL, parentUrl: cardsURL }, {});
+  check('资料帧检查缺少标签页时返回失败', r.ok === false, r);
+
+  /* 18. 音频帧可被状态面板选中；无任务时优先显示顶层阅读倒计时。 */
+  frameInventory = null;
+  frameResponders = {
+    0: () => ({ ok: true, state: { questions: 0, hasVideo: false, chapterStatus: '阅读正文浏览：还需 20 秒' } }),
+    3: () => ({ ok: true, state: { questions: 0, hasAudio: true } })
+  };
+  r = await respond({ type: 'GET_BEST_STATE', tabId: 20 });
+  check('音频状态优先于无媒体的课程外壳', r.frameId === 3 && r.state.hasAudio === true, r);
+  frameResponders[3] = () => ({ ok: true, state: { questions: 0, hasVideo: false } });
+  r = await respond({ type: 'GET_BEST_STATE', tabId: 20 });
+  check('阅读界面显示有章节倒计时的顶层状态', r.frameId === 0 && !!r.state.chapterStatus, r);
+
+  /* 19. v1.10.0：视觉多模态模型自动附带图片 + 不支持时 400 自动回退纯文本 */
+  storedConfig = { baseUrl: 'https://api.example.com/v1/chat/completions', model: 'glm-4-flash', apiKey: 'sk-test', timeoutMs: 5000, maxRetries: 1 };
+  fetchLog = [];
+  fetchImpl = () => jsonResponse({ choices: [{ message: { content: '{"answer":"A"}' } }] });
+  r = await respond({ type: 'LLM_CHAT', messages: [{ role: 'user', content: '看图作答' }], images: ['https://p.ananas.chaoxing.com/fig1.png'] });
+  check('纯文本模型保持字符串 content 不附带 image_url',
+    r.ok === true && typeof fetchLog[0].body.messages[0].content === 'string', fetchLog[0] && fetchLog[0].body);
+
+  storedConfig = { baseUrl: 'https://api.example.com/v1/chat/completions', model: 'glm-4v-flash', apiKey: 'sk-test', timeoutMs: 5000, maxRetries: 1 };
+  fetchLog = [];
+  r = await respond({ type: 'LLM_CHAT', messages: [{ role: 'user', content: '看图作答' }], images: ['https://p.ananas.chaoxing.com/fig1.png'] });
+  check('视觉模型自动附带 image_url 多模态消息',
+    r.ok === true && Array.isArray(fetchLog[0].body.messages[0].content) &&
+    fetchLog[0].body.messages[0].content[1].type === 'image_url', fetchLog[0] && fetchLog[0].body);
+
+  fetchLog = [];
+  fetchImpl = (url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (Array.isArray(body.messages[0].content)) return jsonResponse({ error: 'image_url unsupported' }, 400);
+    return jsonResponse({ choices: [{ message: { content: '{"answer":"D"}' } }] });
+  };
+  r = await respond({ type: 'LLM_CHAT', messages: [{ role: 'user', content: '看图作答' }], images: ['https://p.ananas.chaoxing.com/fig1.png'] });
+  check('多模态请求遭遇 400 时自动降级纯文本重试成功',
+    r.ok === true && r.answer === '{"answer":"D"}' && fetchLog.length === 2 &&
+    typeof fetchLog[1].body.messages[0].content === 'string', { r, calls: fetchLog.length });
+
+  /* 20. v1.11.0：ANSWER_TAB 跨帧定位题目帧并汇总作答数 */
+  frameInventory = null;
+  frameSendLog = [];
+  frameResponders = {
+    0: (msg) => msg.type === 'GET_STATE' ? { ok: true, state: { questions: 0 } } : { ok: true, answered: 0 },
+    5: (msg) => msg.type === 'GET_STATE' ? { ok: true, state: { questions: 2 } } : { ok: true, answered: 2 },
+    9: (msg) => msg.type === 'GET_STATE' ? { ok: true, state: { questions: 1 } } : { ok: true, answered: 1 }
+  };
+  r = await respond({ type: 'ANSWER_TAB', tabId: 30 });
+  const answerTargets = frameSendLog.filter((x) => x.msg.action === 'ANSWER_NOW').map((x) => x.frameId).sort((a, b) => a - b);
+  check('ANSWER_TAB 仅向有题目的子帧发送答题指令', JSON.stringify(answerTargets) === '[5,9]', answerTargets);
+  check('ANSWER_TAB 汇总多个题目帧的实际已答数', r.ok === true && r.answered === 3 && r.frames === 2, r);
+
+  frameResponders = {
+    0: () => ({ ok: true, state: { questions: 0 } }),
+    2: () => ({ ok: true, state: { questions: 0 } })
+  };
+  r = await respond({ type: 'ANSWER_TAB', tabId: 31 });
+  check('ANSWER_TAB 无题目帧时返回明确失败提示', r.ok === false && r.answered === 0 && /未在任何帧/.test(r.error), r);
 
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exit(fail ? 1 : 0);

@@ -1,7 +1,9 @@
 # 学习通刷课助手（Chaoxing Auto Helper）
 
 超星学习通（chaoxing.com）课程的浏览器辅助工具集，主体是一个 **Edge / Chrome Manifest V3 扩展**：
-自动播放、一键倍速、接入大模型自动答题、自动提交、自动翻页，并可跨章节连续运行。
+自动播放、一键倍速、接入大模型自动答题、自动提交、阅读图文/文档浏览后自动翻页，并可跨章节连续运行。
+
+当前扩展 **v1.13.0**：新增根目录 `package.json` 一键测试脚本（`npm test` / `npm run test:browser` / `npm run test:all`）以及弹窗「导出脱敏快照」功能（自动移除脚本、输入值、邮箱、手机号与 URL 查询参数，便于为线上新题型沉淀本地回归 fixture）。更新后重新加载扩展并刷新课程页，弹窗的扩展版本与页面脚本版本应同时显示 **1.13.0**。
 
 > ⚠️ 仅用于**个人学习效率**用途。请遵守所在学校/平台的规章制度与课程要求。
 
@@ -14,9 +16,14 @@ chaoxing-extension/            浏览器扩展（主体）
   background.js                大模型调用代理 + 跨帧状态聚合
   popup.html / popup.css / popup.js   工具弹窗：倍速、一键操作、模型配置、诊断
   question_bank.json           本地题库（默认关闭，可作兜底）
-  test_core.js                 纯函数测试（41 项）
-  test_dom.js                  jsdom 页面级测试（57 项）
-  test_background.js           后台与跨帧测试（26 项）
+  test_core.js                 纯函数测试（49 项）
+  test_shared.js               默认设置、迁移、权限收敛与题库导出测试（27 项）
+  test_dom.js                  jsdom 页面级测试（78 项）
+  test_background.js           后台、多模态降级与跨帧测试（56 项）
+  test_video.js                音视频、空章节、阅读、资料浏览与子帧休眠回归测试（83 项）
+  test_popup.js                页面脚本版本、可视化状态、缓存导出与刷新入口测试（10 项）
+  test_free_text.js            填空及论述回归（22 项）
+  test_document_browser.js     真实 Edge 文档与自由文本回归（6 项）
   README.md                    扩展详细说明（工作流、修复记录、FAQ）
 study_helper.py                命令行题库工具：导入 / 检索 / 练习 / 错题记录
 question_bank.example.json     题库格式示例
@@ -42,22 +49,22 @@ README.txt                     study_helper.py 使用说明
 ## 运行测试
 
 ```bash
-node chaoxing-extension/test_core.js
-node chaoxing-extension/test_shared.js
-node chaoxing-extension/test_background.js
-NODE_PATH=<node_modules 路径> node chaoxing-extension/test_dom.js   # 需要 jsdom
+npm test              # 运行 7 组 Node / JSDOM 测试
+npm run test:browser  # 运行真实无头 Edge Playwright 回归测试
+npm run test:all      # 一键运行全部 8 组测试
 ```
 
-合计 153 项断言（41 + 19 + 28 + 65）。
+合计 333 项检查（49 + 27 + 56 + 80 + 83 + 10 + 22 + 6），包含本机真实 Edge 文档与编辑器测试。
 
 ## 命令行题库工具
 
-见 `README.txt`。示例：
+见 `README.txt`。支持直接加载或合并浏览器扩展弹窗导出的题库 JSON。示例：
 
 ```bash
 python study_helper.py search question_bank.example.json "HTTP 默认端口"
 python study_helper.py quiz   question_bank.example.json --count 10
 python study_helper.py quiz   question_bank.example.json --wrong-only
+python study_helper.py merge  -o chaoxing-extension/question_bank.json chaoxing-extension/question_bank.json chaoxing_question_bank_20261227.json
 ```
 
 ## 许可

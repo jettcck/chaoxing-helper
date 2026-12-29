@@ -1,0 +1,11 @@
+{
+  "name": "studytong-chaoxing-helper",
+  "version": "1.13.0",
+  "private": true,
+  "description": "超星学习通刷课助手扩展与本地题库命令行工具",
+  "scripts": {
+    "test": "node scripts/run_tests.js",
+    "test:browser": "node scripts/run_tests.js --browser-only",
+    "test:all": "node scripts/run_tests.js --all"
+  }
+}
