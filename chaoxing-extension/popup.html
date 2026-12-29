@@ -7,13 +7,51 @@
 </head>
 <body>
   <header>
-    <h1>学习通刷课助手</h1>
-    <span id="ver" class="ver"></span>
-    <span id="conn" class="dot">●</span>
+    <div class="brand-mark">CX</div>
+    <div class="brand-text">
+      <h1>学习通刷课助手</h1>
+      <div class="brand-sub">高准确率自动答题 · 稳定挂机续进</div>
+    </div>
+    <div class="header-right">
+      <span id="ver" class="ver"></span>
+      <span id="conn" class="dot" title="连接状态">●</span>
+    </div>
   </header>
 
+  <section class="block status">
+    <div class="status-head">
+      <h2>实时状态</h2>
+      <span id="liveIndicator" class="live-indicator" title="弹窗打开时每 1.5 秒自动刷新">● 实时</span>
+    </div>
+    <div class="badges" id="statusBadges">
+      <span class="badge" id="verBadge">版本：-</span>
+      <span class="badge" id="speedBadge">倍速：-</span>
+      <span class="badge" id="quizBadge">题目：0</span>
+    </div>
+    <div class="progress-wrap" id="videoBarWrap" hidden>
+      <div class="progress-meta">
+        <span>播放进度</span>
+        <span id="videoBarLabel">0%</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="videoBarFill"></div></div>
+    </div>
+    <div class="progress-wrap" id="quizBarWrap" hidden>
+      <div class="progress-meta">
+        <span>答题进度</span>
+        <span id="quizBarLabel">0/0</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill quiz" id="quizBarFill"></div></div>
+    </div>
+    <div class="error-banner" id="errorBanner" hidden></div>
+    <div id="status">读取中…</div>
+    <div class="row">
+      <button id="btnRefresh" class="ghost">刷新状态</button>
+      <button id="btnRefreshPage" class="ghost">更新页面脚本</button>
+    </div>
+  </section>
+
   <section class="block">
-    <h2>一键倍速</h2>
+    <h2>快捷控制</h2>
     <div class="speed-grid" id="speedGrid">
       <button data-speed="1">1x</button>
       <button data-speed="1.25">1.25x</button>
@@ -24,11 +62,8 @@
       <button data-speed="16">16x</button>
     </div>
     <p class="hint" id="speedHint">点击即对当前页视频立即生效，并被持续维持。正式计分课程建议使用 1x–2x。</p>
-  </section>
-
-  <section class="block">
-    <h2>一键操作</h2>
-    <div class="row">
+    <div class="divider"></div>
+    <div class="row tight">
       <button id="btnAnswer" class="primary">一键答题</button>
       <button id="btnNext">下一节</button>
       <button id="btnSpeedNow">应用倍速</button>
@@ -36,10 +71,54 @@
   </section>
 
   <section class="block">
-    <h2>答题模型（OpenAI 兼容接口）</h2>
+    <h2>自动功能</h2>
+
+    <div class="section-group-label">播放与翻页</div>
+    <label class="toggle"><input type="checkbox" id="autoPlay"><span>自动播放（暂停自动恢复）</span></label>
+    <label class="toggle"><input type="checkbox" id="mute"><span>默认静音播放</span></label>
+    <label class="toggle"><input type="checkbox" id="autoNext"><span>自动下一节（视频 / 文档 / 提交后）</span></label>
+    <label class="toggle"><input type="checkbox" id="skipDialog"><span>自动处理页面弹窗（提示 / 确认提交）</span></label>
+
+    <div class="divider"></div>
+
+    <div class="section-group-label">智能答题与保护</div>
+    <label class="toggle"><input type="checkbox" id="autoAnswer"><span>出现题目自动作答</span></label>
+    <label class="toggle"><input type="checkbox" id="useAI"><span>使用大模型答题（推荐）</span></label>
+    <label class="toggle"><input type="checkbox" id="batchAI"><span>同页单选题合并请求（防 429 限流）</span></label>
+    <label class="toggle"><input type="checkbox" id="useBank"><span>大模型失败时用本地题库兜底</span></label>
+    <label class="toggle"><input type="checkbox" id="fillInputs"><span>填空、简答及论述题自动填写</span></label>
+    <label class="toggle"><input type="checkbox" id="autoSubmitInlineQuiz"><span>视频随堂弹题自动提交（防视频卡住）</span></label>
+    <label class="toggle"><input type="checkbox" id="autoSubmitPage"><span>章节测验 / 作业全部答完后自动提交</span></label>
+    <p class="hint">遇文件上传、PDF/实验报告、字体加密或已有人工草稿时自动跳过并阻止误交；你在输入时暂停抢焦点。</p>
+
+    <div class="divider"></div>
+
+    <label class="inline">答错重试次数
+      <select id="retry">
+        <option value="0">0 次</option>
+        <option value="1">1 次</option>
+        <option value="2">2 次</option>
+        <option value="3">3 次</option>
+        <option value="4">4 次</option>
+      </select>
+    </label>
+    <label class="inline">提交后等待（再点下一节）
+      <select id="submitGap">
+        <option value="0">0 秒</option>
+        <option value="3">3 秒（推荐）</option>
+        <option value="6">6 秒</option>
+        <option value="10">10 秒</option>
+      </select>
+    </label>
+    <p class="hint">提交与「下一节」间留出间隔，避免平台未记上「已完成」就跳转。</p>
+    <button id="btnSave" class="primary full">保存设置</button>
+  </section>
+
+  <section class="block">
+    <h2>答题模型</h2>
 
     <details id="guide" class="guide">
-      <summary>📖 新手教程：3 分钟拿到免费 API Key（点开）</summary>
+      <summary>📖 新手教程：3 分钟拿到免费 API Key</summary>
       <div class="guide-body">
         <p class="g-lead">三种方案任选其一。<b>推荐方案 A</b>——免费、国内直连、不用装任何软件。</p>
 
@@ -85,119 +164,56 @@
         <option value="custom">自定义</option>
       </select>
     </label>
-    <label>接口地址
+    <label class="field">接口地址
       <input type="text" id="baseUrl" placeholder="https://.../chat/completions">
     </label>
-    <label>模型名
+    <label class="field">模型名
       <input type="text" id="model" placeholder="glm-4-flash">
     </label>
-    <label>API Key
+    <label class="field">API Key
       <input type="password" id="apiKey" placeholder="仅保存在本机">
     </label>
+
     <details class="guide" id="fallbackBox">
-      <summary>备用模型（可选，主模型限流/报错时自动切换）</summary>
+      <summary>备用模型（可选 · 自动容灾 / 易错题双模型复核）</summary>
       <div class="guide-body">
-        <label>备用接口地址
+        <label class="field">备用接口地址
           <input type="text" id="fallbackBaseUrl" placeholder="留空表示不启用">
         </label>
-        <label>备用模型名
+        <label class="field">备用模型名
           <input type="text" id="fallbackModel" placeholder="例如 Qwen/Qwen3-8B 或 qwen2.5:7b">
         </label>
-        <label>备用 API Key
+        <label class="field">备用 API Key
           <input type="password" id="fallbackApiKey" placeholder="本地 Ollama 可留空">
         </label>
       </div>
     </details>
-    <div class="row">
+
+    <div class="row tight">
       <button id="btnSaveLLM" class="primary">保存模型设置</button>
       <button id="btnTest">测试连接</button>
     </div>
-    <p class="hint" id="llmHint">不会配置？点上方「📖 新手教程」按步骤来。免费方案：智谱 glm-4-flash 国内直连；本地 Ollama 可留空 Key。</p>
-  </section>
-
-  <section class="block">
-    <h2>自动功能</h2>
-    <label><input type="checkbox" id="autoPlay"> 自动播放（暂停自动恢复）</label>
-    <label><input type="checkbox" id="mute"> 静音</label>
-    <label><input type="checkbox" id="autoNext"> 自动下一节（视频结束 / 提交后 / 跳过"任务点未完成"弹窗）</label>
-    <label><input type="checkbox" id="autoAnswer"> 出现题目自动作答</label>
-    <label><input type="checkbox" id="useAI"> 用大模型答题（推荐）</label>
-    <label><input type="checkbox" id="batchAI"> 同页客观题合并请求（防 429 限流，提速）</label>
-    <label><input type="checkbox" id="useBank"> 大模型失败时用本地题库兜底</label>
-    <label><input type="checkbox" id="fillInputs"> 填空、简答及论述题自动填写</label>
-    <label><input type="checkbox" id="skipDialog"> 自动处理页面弹窗（提示框 / 提交确认）</label>
-    <label class="inline">答错重试次数
-      <select id="retry">
-        <option value="0">0</option>
-        <option value="1">1</option>
-        <option value="2">2</option>
-        <option value="3">3</option>
-        <option value="4">4</option>
-      </select>
-    </label>
-    <label><input type="checkbox" id="autoSubmitInlineQuiz"> 视频随堂弹题自动提交（防视频卡住）</label>
-    <label><input type="checkbox" id="autoSubmitPage"> 章节测验/作业全部答完后自动提交</label>
-    <p class="hint">检测到文件上传、PDF/实验报告或已有人工输入时，会自动跳过填写并阻止自动提交；你正在输入时也会暂停抢焦点。</p>
-    <label class="inline">提交后等待（再点下一节）
-      <select id="submitGap">
-        <option value="0">0 秒</option>
-        <option value="3">3 秒（推荐）</option>
-        <option value="6">6 秒</option>
-        <option value="10">10 秒</option>
-      </select>
-    </label>
-    <p class="hint">提交与"下一节"之间留出间隔，等平台把任务点记为"已完成"，避免翻页太快导致整章未完成。</p>
-    <button id="btnSave" class="primary">保存设置</button>
+    <p class="hint" id="llmHint">免费方案：智谱 glm-4-flash 国内直连；本地 Ollama 可留空 Key。</p>
   </section>
 
   <section class="block">
     <h2>题库与答题缓存</h2>
-    <p class="hint" id="cacheInfo">已缓存题目：读取中…</p>
-    <div class="row" style="margin-top: 8px;">
+    <p class="cache-stat" id="cacheInfo">已缓存题目：读取中…</p>
+    <div class="row">
       <button id="btnExportCache">导出题库 JSON</button>
-      <button id="btnClearCache">清空缓存</button>
+      <button id="btnClearCache" class="ghost danger-soft">清空缓存</button>
     </div>
-    <p class="hint">导出格式兼容 <code>study_helper.py</code> 检索、刷题与本地题库合并。</p>
+    <p class="hint">导出格式兼容 <code>study_helper.py</code> 检索、刷题与合并。</p>
   </section>
 
   <section class="block">
-    <h2>诊断</h2>
-    <p class="hint">识别异常时点这里，可看到每题解析出的题干、选项与选中态。</p>
+    <h2>诊断与快照</h2>
+    <p class="hint">识别异常时可查看解析详情，或导出脱敏后的页面 DOM 结构。</p>
     <div class="row">
       <button id="btnDump" class="ghost">诊断题目</button>
       <button id="btnSnapshot" class="ghost">导出脱敏快照</button>
     </div>
     <textarea id="dumpBox" readonly placeholder="点击上方按钮后在此显示解析详情"></textarea>
-  </section>
-
-  <section class="block status">
-    <div class="status-head">
-      <h2>状态</h2>
-      <span id="liveIndicator" class="live-indicator" title="弹窗打开时每 1.5 秒自动刷新">● 实时</span>
-    </div>
-    <div class="badges" id="statusBadges">
-      <span class="badge" id="verBadge">版本：-</span>
-      <span class="badge" id="speedBadge">倍速：-</span>
-      <span class="badge" id="quizBadge">题目：0</span>
-    </div>
-    <div class="progress-wrap" id="videoBarWrap" hidden>
-      <div class="progress-meta">
-        <span>播放进度</span>
-        <span id="videoBarLabel">0%</span>
-      </div>
-      <div class="progress-track"><div class="progress-fill" id="videoBarFill"></div></div>
-    </div>
-    <div class="progress-wrap" id="quizBarWrap" hidden>
-      <div class="progress-meta">
-        <span>答题进度</span>
-        <span id="quizBarLabel">0/0</span>
-      </div>
-      <div class="progress-track"><div class="progress-fill quiz" id="quizBarFill"></div></div>
-    </div>
-    <div class="error-banner" id="errorBanner" hidden></div>
-    <div id="status">读取中…</div>
-    <button id="btnRefresh" class="ghost">刷新状态</button>
-    <button id="btnRefreshPage" class="ghost">更新页面脚本（刷新课程页）</button>
   </section>
 
   <script src="shared.js"></script>

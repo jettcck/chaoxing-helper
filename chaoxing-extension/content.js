@@ -11,7 +11,7 @@
 
   // 默认值统一来自 shared.js（manifest 里先于本脚本注入），避免两份 DEFAULTS 漂移
   var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
-  var SCRIPT_VERSION = '1.15.0';
+  var SCRIPT_VERSION = '1.15.1';
   var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
     autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
     useAI: true, batchAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
