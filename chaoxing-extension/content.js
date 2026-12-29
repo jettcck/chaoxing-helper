@@ -11,7 +11,7 @@
 
   // 默认值统一来自 shared.js（manifest 里先于本脚本注入），避免两份 DEFAULTS 漂移
   var SHARED = (typeof window !== 'undefined' && window.CX_DEFAULTS) || null;
-  var SCRIPT_VERSION = '1.13.2';
+  var SCRIPT_VERSION = '1.14.0';
   var DEFAULTS = SHARED ? SHARED.DEFAULTS : {
     autoPlay: true, mute: true, speed: 1, autoNext: true, autoAnswer: true,
     useAI: true, batchAI: true, useBank: false, retry: 2, skipDialog: true, fillInputs: true,
@@ -67,6 +67,7 @@
   var sameLetters = TEXT_UTILS.sameLetters;
   var lookupBank = TEXT_UTILS.lookupBank;
 
+  var isHardQuestion = PROMPT_MOD.isHardQuestion || function () { return false; };
   var buildPrompt = PROMPT_MOD.buildPrompt;
   var parseModelAnswer = PROMPT_MOD.parseModelAnswer;
   var buildBatchPrompt = PROMPT_MOD.buildBatchPrompt;
@@ -1619,9 +1620,9 @@
       var feedback = st.answerFeedback || (st.wrongLetters || []).join(',') || (cached && cached.bad ? cached.bad.join(',') : '');
       var images = root ? collectImageUrls(root) : [];
       chain = askAI([
-        { role: 'system', content: '你是学习通课程答题助手，只输出 JSON，不输出任何解释。' },
+        { role: 'system', content: '你是严谨的学习通课程答题助手，只输出 JSON，不要输出 JSON 外的说明。' },
         { role: 'user', content: buildPrompt(stem, texts, feedback, mode) }
-      ], mode.kind === 'essay' ? Math.min(4096, Math.max(1000, mode.minLength * 3 + 300)) : Math.min(2000, Math.max(400, mode.count * 80)), images).then(function (resp) {
+      ], mode.kind === 'essay' ? Math.min(4096, Math.max(1000, mode.minLength * 3 + 300)) : Math.min(2000, Math.max(600, mode.count * 80)), images).then(function (resp) {
         if (resp && resp.ok && resp.answer) {
           var parsed = parseModelAnswer(resp.answer, mode);
           if (parsed) {
@@ -1630,7 +1631,7 @@
               var check = freeTextValues(parsed, mode);
               if (check.error) { st.answerFeedback = check.error; state.lastError = check.error; return null; }
             }
-            state.lastAction = 'AI 返回答案：' + parsed;
+            state.lastAction = (resp.usedFallback ? '备用模型返回答案：' : 'AI 返回答案：') + parsed;
             return { answer: parsed, from: 'ai', raw: resp.answer };
           }
           state.lastError = 'AI 返回无法解析：' + String(resp.answer).slice(0, 40);
@@ -2130,6 +2131,8 @@
       if (opts.length < 2) return;
       var stem = getStem(g.root, opts);
       if (!validStem(stem)) return;
+      // 否定陷阱、计算/公式、多选题绕过批量，走独立单题推理以提升准确率
+      if (isHardQuestion(stem, opts)) return;
       var cached = lookupCache(stem);
       if (cached && !cached.stale) return;
       var bad = (st.wrongLetters || []).concat((cached && cached.bad) || []);
@@ -2502,6 +2505,7 @@
       stripOptionPrefix: stripOptionPrefix,
       buildPrompt: buildPrompt,
       buildBatchPrompt: buildBatchPrompt,
+      isHardQuestion: isHardQuestion,
       parseModelAnswer: parseModelAnswer,
       parseBatchAnswer: parseBatchAnswer,
       resolveIndexes: resolveIndexes,

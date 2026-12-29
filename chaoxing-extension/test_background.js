@@ -328,6 +328,28 @@ function check(name, cond, extra) {
   r = await respond({ type: 'ANSWER_TAB', tabId: 31 });
   check('ANSWER_TAB 无题目帧时返回明确失败提示', r.ok === false && r.answered === 0 && /未在任何帧/.test(r.error), r);
 
+  /* 21. v1.14.0：默认 temperature=0 + 主模型 429/报错时自动切换备用模型 */
+  storedConfig = {
+    baseUrl: 'https://primary.example.com/v1/chat/completions',
+    model: 'primary-model',
+    apiKey: 'sk-primary',
+    fallbackBaseUrl: 'https://backup.example.com/v1/chat/completions',
+    fallbackModel: 'backup-model',
+    fallbackApiKey: 'sk-backup',
+    timeoutMs: 5000,
+    maxRetries: 0
+  };
+  fetchLog = [];
+  fetchImpl = (url) => {
+    if (url.includes('primary.example.com')) return jsonResponse({ error: 'rate limit' }, 429);
+    return jsonResponse({ choices: [{ message: { content: '{"reason":"核对正确","answer":"C"}' } }] });
+  };
+  r = await respond({ type: 'LLM_CHAT', messages: [{ role: 'user', content: 'q' }] });
+  check('默认请求 temperature=0 且主模型失败时自动切换备用模型成功',
+    r.ok === true && r.usedFallback === true && r.model === 'backup-model' &&
+    fetchLog.length === 2 && fetchLog[0].body.temperature === 0,
+    { r, calls: fetchLog.length, temp: fetchLog[0] && fetchLog[0].body.temperature });
+
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   process.exit(fail ? 1 : 0);
 })().catch(function (e) {

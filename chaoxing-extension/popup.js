@@ -112,6 +112,10 @@
       $('baseUrl').value = c.baseUrl || (preset ? preset.baseUrl : '');
       $('model').value = c.model || (preset ? preset.model : '');
       $('apiKey').value = c.apiKey || '';
+      if ($('fallbackBaseUrl')) $('fallbackBaseUrl').value = c.fallbackBaseUrl || '';
+      if ($('fallbackModel')) $('fallbackModel').value = c.fallbackModel || '';
+      if ($('fallbackApiKey')) $('fallbackApiKey').value = c.fallbackApiKey || '';
+      if ($('fallbackBox') && c.fallbackBaseUrl && c.fallbackModel) $('fallbackBox').open = false;
       if (preset && preset.hint) setHint(preset.hint);
       // 还没配置 Key → 自动展开新手教程；已配置 → 收起，避免干扰
       var g = $('guide');
@@ -168,7 +172,10 @@
       provider: $('provider').value,
       baseUrl: $('baseUrl').value.trim(),
       model: $('model').value.trim(),
-      apiKey: $('apiKey').value.trim()
+      apiKey: $('apiKey').value.trim(),
+      fallbackBaseUrl: $('fallbackBaseUrl') ? $('fallbackBaseUrl').value.trim() : '',
+      fallbackModel: $('fallbackModel') ? $('fallbackModel').value.trim() : '',
+      fallbackApiKey: $('fallbackApiKey') ? $('fallbackApiKey').value.trim() : ''
     };
     return new Promise(function (resolve) {
       chrome.storage.local.set({ [LLM_KEY]: cfg }, function () { resolve(cfg); });
@@ -380,9 +387,13 @@
 
   $('btnSaveLLM').addEventListener('click', function () {
     saveLLM().then(function (cfg) {
-      ensureOriginPermission(cfg.baseUrl).then(function (perm) {
+      return ensureOriginPermission(cfg.baseUrl).then(function (perm) {
+        if (!perm.ok) return perm;
+        if (cfg.fallbackBaseUrl) return ensureOriginPermission(cfg.fallbackBaseUrl);
+        return { ok: true };
+      }).then(function (perm) {
         if (!perm.ok) setStatus('模型设置已保存，但' + perm.error);
-        else setStatus('模型设置已保存：' + cfg.model);
+        else setStatus('模型设置已保存：' + cfg.model + (cfg.fallbackModel ? '（备用：' + cfg.fallbackModel + '）' : ''));
       });
     });
   });

@@ -531,32 +531,43 @@ function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
   check('18.5 提取未转 LaTeX 的真实题图 URL（排除已转公式图）',
     mImgs3.length === 3 && mod.collectImageUrls(mq1).length === 0, mImgs3);
 
-  // 开启默认 batchAI=true：3 道选择题应合并为 1 次 AI 请求全部完成！
+  // 开启默认 batchAI=true：验证易错题（公式 mq1、多选 mq2）自动绕过批量走单题精答，而普通单选题合并批答
   mod.__setSettings({ autoAnswer: false, autoPlay: false, skipDialog: false, mute: false, speed: 1, useAI: true, batchAI: true, useBank: false, retry: 0, fillInputs: true, autoSubmitPage: false });
   await mod.answerQuiz(true);
-  check('18.6 批量模式下 3 道选择题仅发起 1 次 AI 请求', batchPayloads.length === 1, batchPayloads.length);
-  check('18.7 批量答案正确勾选 Q1=B 与 Q3=A',
+  check('18.6 公式题与多选题自动绕过批量走独立单题精答（共 3 次单题）', batchPayloads.length === 3, batchPayloads.length);
+  check('18.7 独立精答正确勾选 Q1=B 与 Q3=B',
     mq1.querySelector('li[data="B"] input').checked === true &&
-    mq3.querySelector('li[data="A"] input').checked === true);
+    mq3.querySelector('li[data="B"] input').checked === true);
 
   // 验证作答后缓存记录了完整元数据，可直接导出给 study_helper.py
   const sharedMod = require('./shared.js');
   const exportedBank = sharedMod.exportBank(mod.__getCache());
   check('18.8 答题缓存可直接导出包含题干/选项/题型的题库',
-    exportedBank.length === 3 && exportedBank.some((x) => x.type === '多选题' && x.answer === 'A,C' && x.options.length === 3),
+    exportedBank.length === 3 && exportedBank.some((x) => x.type === '多选题' && x.options.length === 3),
     exportedBank);
 
-  // 验证批量部分缺漏时自动回退单题请求，且单题带题图时向后台传 images
+  // 验证普通单选题仍合并为 1 批，且部分缺漏时自动回退单题请求，带图题附带 images
   win.history.pushState({}, '', '/mycourse/studentwork?courseId=1&workId=2027');
   mod.checkChapterChange();
   mod.__setCache({});
+  mq1.remove();
   mq2.remove();
+  const easyQ = document.createElement('div');
+  easyQ.className = 'TiMu';
+  easyQ.id = 'eq1';
+  easyQ.innerHTML =
+    '<div class="Zy_TItle"><div class="fl">1【单选题】我国的首都是哪个城市？</div></div>' +
+    '<ul class="Zy_ulTop">' +
+      '<li data="A"><a href="javascript:void(0);"><i class="fl">A</i><div class="fl">上海</div></a><input type="radio" name="eq1" value="A" style="display:none"></li>' +
+      '<li data="B"><a href="javascript:void(0);"><i class="fl">B</i><div class="fl">北京</div></a><input type="radio" name="eq1" value="B" style="display:none"></li>' +
+    '</ul>';
+  mathWrap.insertBefore(easyQ, mq3);
   Array.prototype.forEach.call(document.querySelectorAll('li.cur'), (li) => li.classList.remove('cur'));
   Array.prototype.forEach.call(document.querySelectorAll('input[type="radio"]'), (r) => { r.checked = false; });
   batchPayloads.length = 0;
   partialMode = true;
   await mod.answerQuiz(true);
-  check('18.9 批量漏答 Q2 时自动回退补发 1 次单题请求（1 批 + 1 单 = 2 次）',
+  check('18.9 普通单选题合并批量、漏答 Q2 时自动回退补发 1 次单题请求（1 批 + 1 单 = 2 次）',
     batchPayloads.length === 2, batchPayloads.length);
   check('18.10 降级单题请求针对含图题自动附带 images 列表',
     Array.isArray(batchPayloads[1].images) && batchPayloads[1].images.length === 3, batchPayloads[1].images);

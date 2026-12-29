@@ -234,9 +234,12 @@ var DEFAULTS = {
   baseUrl: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
   apiKey: '',
   model: 'glm-4-flash',
+  fallbackBaseUrl: '',
+  fallbackModel: '',
+  fallbackApiKey: '',
   timeoutMs: 30000,
   maxRetries: 2,
-  temperature: 0.2
+  temperature: 0
 };
 
 function getConfig() {
@@ -295,8 +298,8 @@ function chatOnce(cfg, messages, maxTokens) {
   var body = {
     model: cfg.model,
     messages: messages,
-    temperature: cfg.temperature == null ? 0.2 : cfg.temperature,
-    max_tokens: maxTokens || 400,
+    temperature: cfg.temperature == null ? 0 : cfg.temperature,
+    max_tokens: maxTokens || 600,
     stream: false
   };
   return fetch(cfg.baseUrl, {
@@ -309,6 +312,10 @@ function chatOnce(cfg, messages, maxTokens) {
       if (!res.ok) {
         var err = new Error('HTTP ' + res.status + '：' + String(text).slice(0, 200));
         err.status = res.status;
+        if (res.status === 429 && res.headers && typeof res.headers.get === 'function') {
+          var ra = parseFloat(res.headers.get('retry-after'));
+          if (isFinite(ra) && ra > 0) err.retryAfterMs = Math.min(8000, Math.max(800, Math.round(ra * 1000)));
+        }
         throw err;
       }
       var data = JSON.parse(text);
@@ -346,11 +353,40 @@ function chat(cfg, messages, maxTokens, images) {
       }
       attempt += 1;
       if (attempt > max) return { ok: false, error: (lastErr && lastErr.message) || '请求失败' };
-      return sleep(800 * attempt).then(run);
+      var delay = (e && e.retryAfterMs) ? e.retryAfterMs : (800 * attempt);
+      return sleep(delay).then(run);
     });
   }
 
   return run();
+}
+
+function buildFallbackConfig(cfg) {
+  if (!cfg || !cfg.fallbackBaseUrl || !cfg.fallbackModel) return null;
+  if (!cfg.fallbackApiKey && !isLocal(cfg.fallbackBaseUrl)) return null;
+  return {
+    baseUrl: cfg.fallbackBaseUrl,
+    model: cfg.fallbackModel,
+    apiKey: cfg.fallbackApiKey || '',
+    timeoutMs: cfg.timeoutMs || 30000,
+    maxRetries: 1,
+    temperature: cfg.temperature == null ? 0 : cfg.temperature
+  };
+}
+
+function chatWithFallback(cfg, messages, maxTokens, images) {
+  return chat(cfg, messages, maxTokens, images).then(function (res) {
+    if (res && res.ok) return res;
+    var fb = buildFallbackConfig(cfg);
+    if (!fb) return res;
+    return chat(fb, messages, maxTokens, images).then(function (fbRes) {
+      if (fbRes && fbRes.ok) {
+        fbRes.usedFallback = true;
+        return fbRes;
+      }
+      return fbRes || res;
+    });
+  });
 }
 
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
@@ -541,7 +577,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     getConfig().then(function (cfg) {
       if (!cfg.baseUrl) return { ok: false, error: '未配置接口地址' };
       if (!cfg.apiKey && !isLocal(cfg.baseUrl)) return { ok: false, error: '未配置 API Key' };
-      return chat(cfg, msg.messages, msg.maxTokens, msg.images);
+      return chatWithFallback(cfg, msg.messages, msg.maxTokens, msg.images);
     }).then(function (r) {
       sendResponse(r || { ok: false, error: '未知错误' });
     }).catch(function (e) {

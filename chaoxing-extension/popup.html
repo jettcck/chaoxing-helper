@@ -94,6 +94,20 @@
     <label>API Key
       <input type="password" id="apiKey" placeholder="仅保存在本机">
     </label>
+    <details class="guide" id="fallbackBox">
+      <summary>备用模型（可选，主模型限流/报错时自动切换）</summary>
+      <div class="guide-body">
+        <label>备用接口地址
+          <input type="text" id="fallbackBaseUrl" placeholder="留空表示不启用">
+        </label>
+        <label>备用模型名
+          <input type="text" id="fallbackModel" placeholder="例如 Qwen/Qwen3-8B 或 qwen2.5:7b">
+        </label>
+        <label>备用 API Key
+          <input type="password" id="fallbackApiKey" placeholder="本地 Ollama 可留空">
+        </label>
+      </div>
+    </details>
     <div class="row">
       <button id="btnSaveLLM" class="primary">保存模型设置</button>
       <button id="btnTest">测试连接</button>

@@ -8,17 +8,30 @@
   var norm = textUtils.norm;
   var letterAt = textUtils.letterAt;
 
+  /** 判断是否为高易错/需精答题目（否定陷阱、计算/公式、多选题），避免打包进批量提示词导致准确率下降 */
+  function isHardQuestion(stem, options) {
+    var s = String(stem || '');
+    if (/(?:不正确|错误的是|不包括|不属于|不是|除外|违背|不符合|不可能|无关|有误)/.test(s)) return true;
+    if (/\$[^$]+\$|[∫∑√π±×÷=<>^]|计算|求解|方程|积分|导数|概率|矩阵/.test(s)) return true;
+    if (/多选题|下列哪些|以上哪些|有哪些|说法正确的有/.test(s)) return true;
+    if (Array.isArray(options) && options.some(function (o) {
+      var t = typeof o === 'string' ? o : (o && o.text) || '';
+      return /\$[^$]+\$|[∫∑√π±×÷]|以上都|以上均|全选|都不正确/.test(t);
+    })) return true;
+    return false;
+  }
+
   /** 构造给大模型的提示词 */
   function buildPrompt(stem, optionTexts, feedback, mode) {
     optionTexts = optionTexts || [];
     mode = mode || { kind: 'blank', count: 1 };
     var lines = [];
-    lines.push('你是考试答题助手，请根据题目给出最可能正确的答案。');
+    lines.push('你是严谨的考试答题助手，请先核对考点和选项，再给出最准确的答案。');
     lines.push('题目：' + stem);
     if (optionTexts && optionTexts.length) {
       lines.push('选项：');
       optionTexts.forEach(function (t, i) { lines.push(letterAt(i) + '. ' + t); });
-      lines.push('作答要求：单选题只输出一个字母；多选题输出多个字母并用英文逗号分隔；判断题按选项顺序输出对应字母。');
+      lines.push('作答要求：先用一句话简要核对依据、排除干扰项（特别注意“不正确/不属于/除外”等否定词及多选完整性）。单选题只输出一个字母；多选题输出多个字母并用英文逗号分隔；判断题按选项顺序输出对应字母。');
     } else if (mode.kind === 'essay') {
       lines.push('这是论述/简答题，请直接撰写有条理的完整答案，包含理由和必要解释。');
       if (mode.minLength) lines.push('答案正文至少 ' + mode.minLength + ' 字，建议写到 ' + (mode.minLength + Math.max(30, Math.ceil(mode.minLength * 0.2))) + ' 字以上。');
@@ -30,9 +43,10 @@
     }
     if (!optionTexts.length && mode.kind === 'essay') lines.push('只输出 JSON：{"answer":"完整答案正文"}，论证写在 answer 字段内，不要输出 JSON 外的说明。');
     else if (!optionTexts.length && mode.count > 1) lines.push('只输出 JSON，形如 {"answer":["第1空答案","第2空答案"]}，数组长度必须等于空数，不要输出解释。');
-    else lines.push('只输出 JSON，形如 {"answer":"A"} 或 {"answer":"A,C"} 或 {"answer":"答案文本"}，不要输出解释。');
+    else if (optionTexts && optionTexts.length) lines.push('只输出 JSON，形如 {"reason":"简要推理","answer":"A"} 或 {"reason":"简要推理","answer":"A,C"}，不要输出 JSON 外的文字。');
+    else lines.push('只输出 JSON，形如 {"answer":"答案文本"}，不要输出解释。');
     if (feedback) {
-      lines.push('上次作答反馈：' + feedback + '。若已被系统判定为错误，请重新判断；其它情况按反馈修正答案。');
+      lines.push('上次作答反馈：' + feedback + '。若已被系统判定为错误，请重新核对并排除错误项；其它情况按反馈修正答案。');
     }
     return lines.join('\n');
   }
@@ -229,6 +243,7 @@
   }
 
   var api = {
+    isHardQuestion: isHardQuestion,
     buildPrompt: buildPrompt,
     parseModelAnswer: parseModelAnswer,
     buildBatchPrompt: buildBatchPrompt,

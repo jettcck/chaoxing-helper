@@ -30,7 +30,7 @@ global.HTMLTextAreaElement = class {};
 
 const mod = require('./content.js');
 const {
-  norm, stripOptionPrefix, buildPrompt, buildBatchPrompt, parseModelAnswer, parseBatchAnswer,
+  norm, stripOptionPrefix, buildPrompt, buildBatchPrompt, isHardQuestion, parseModelAnswer, parseBatchAnswer,
   resolveIndexes, indexesFromAnswer, lookupBank, letterAt, cleanStem, validStem
 } = mod;
 const bank = require('./question_bank.json');
@@ -59,11 +59,17 @@ check('无前缀保留原文', stripOptionPrefix('普通选项文本').letter ==
 const prompt = buildPrompt('中国的首都是？', ['北京', '上海'], '');
 check('提示词含题干', prompt.indexOf('中国的首都是？') !== -1);
 check('提示词含字母化选项', prompt.indexOf('A. 北京') !== -1 && prompt.indexOf('B. 上海') !== -1);
-check('提示词含 JSON 输出要求', prompt.indexOf('{"answer":"A"}') !== -1);
+check('提示词含 JSON 输出要求', prompt.indexOf('"reason"') !== -1 && prompt.indexOf('"answer":"A"') !== -1);
 const prompt2 = buildPrompt('中国的首都是？', ['北京', '上海'], 'A');
 check('提示词含错误反馈', prompt2.indexOf('判定为错误') !== -1);
+check('高易错题识别：否定陷阱/公式/多选',
+  isHardQuestion('下列说法不正确的一项是？', ['甲', '乙']) === true &&
+  isHardQuestion('计算 $x^2=1$ 的解', ['1', '2']) === true &&
+  isHardQuestion('【多选题】下列属于编程语言的是？', ['Python', 'PS']) === true &&
+  isHardQuestion('【单选题】中国的首都是哪个城市？', ['北京', '上海']) === false);
 
 /* --- parseModelAnswer --- */
+check('解析带推理 reason 的 JSON', parseModelAnswer('{"reason":"北京是首都","answer":"A"}') === 'A');
 check('解析纯 JSON', parseModelAnswer('{"answer":"A"}') === 'A');
 check('解析带解释的 JSON', parseModelAnswer('这是我的判断：{"answer":"A,C"} 完毕') === 'A,C');
 check('解析代码块', parseModelAnswer('```json\n{"answer":"B"}\n```') === 'B');
